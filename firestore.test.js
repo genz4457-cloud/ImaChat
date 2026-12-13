@@ -1,0 +1,2090 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_123";
+const BOB_UID = "bob_456";
+const CHARLIE_UID = "charlie_789";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+function pastDate(ms = 2000) {
+  return new Date(Date.now() - ms);
+}
+
+function futureDate(ms = 86400000) {
+  return new Date(Date.now() + ms);
+}
+
+test("Unauthenticated users cannot list or write protected collections", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").get());
+  await assertFails(unauthDb.collection("public_profiles").get());
+  await assertFails(unauthDb.collection("chats").get());
+  await assertFails(unauthDb.collection("statuses").get());
+  await assertFails(unauthDb.collection("usernames").get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice",
+      email: "alice@example.com",
+      displayName: "Alice",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: pastDate(),
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+test("Username reservation: exact lookup works, list fails, duplicate/spoofed owner fails", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice_dev").set({
+      uid: ALICE_UID,
+      username: "alice_dev",
+      email: "alice@imachat.app",
+      createdAt: pastDate(),
+    })
+  );
+
+  // Unauth single-doc get allowed for username->email resolution; list forbidden
+  await assertSucceeds(unauthDb.collection("usernames").doc("alice_dev").get());
+  await assertFails(unauthDb.collection("usernames").get());
+  await assertFails(bobDb.collection("usernames").get());
+
+  // Bob cannot overwrite or delete Alice's username
+  await assertFails(
+    bobDb.collection("usernames").doc("alice_dev").set({
+      uid: BOB_UID,
+      username: "alice_dev",
+      email: "bob@imachat.app",
+      createdAt: pastDate(),
+    })
+  );
+  await assertFails(bobDb.collection("usernames").doc("alice_dev").delete());
+
+  // Standard usernames with letters, digits, underscores, and dots are allowed
+  for (const validName of ["alice_123", "bob.user_99", "şiyar_êîû", "müller_straße", "niño_españa", "عمر_محمد"]) {
+    await assertSucceeds(
+      bobDb.collection("usernames").doc(validName).set({
+        uid: BOB_UID,
+        username: validName,
+        email: "bob@imachat.app",
+        createdAt: pastDate(),
+      })
+    );
+  }
+  await assertFails(
+    bobDb.collection("usernames").doc("ab").set({
+      uid: BOB_UID,
+      username: "ab",
+      email: "bob@imachat.app",
+      createdAt: pastDate(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("usernames").doc("bad user!").set({
+      uid: BOB_UID,
+      username: "bad user!",
+      email: "bob@imachat.app",
+      createdAt: pastDate(),
+    })
+  );
+});
+
+test("PII isolation: users doc is strictly owner-only; public_profiles aligns with filtered query", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice_dev",
+      email: "alice@imachat.app",
+      displayName: "Alice",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice_dev",
+      usernameLower: "alice_dev",
+      displayName: "Alice",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob cannot read Alice's private users document
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").get());
+
+  // Bob can read public_profiles with matching query filter, unfiltered fails
+  await assertSucceeds(bobDb.collection("public_profiles").doc(ALICE_UID).get());
+  await assertSucceeds(
+    bobDb.collection("public_profiles").where("accountFrozen", "==", false).get()
+  );
+  await assertFails(bobDb.collection("public_profiles").get());
+
+  // Shadow update with ghost field is rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Alice 2",
+      isVerified: true,
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("Follows and follow requests respect owner and target permissions", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  // Follow request from Alice to Bob
+  await assertSucceeds(
+    aliceDb.collection("follow_requests").doc(`${ALICE_UID}_${BOB_UID}`).set({
+      fromUid: ALICE_UID,
+      toUid: BOB_UID,
+      fromUsername: "alice_dev",
+      toUsername: "bob_dev",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Charlie cannot accept or read the request
+  await assertFails(charlieDb.collection("follow_requests").doc(`${ALICE_UID}_${BOB_UID}`).get());
+  await assertFails(
+    charlieDb.collection("follow_requests").doc(`${ALICE_UID}_${BOB_UID}`).update({
+      status: "ACCEPTED",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Bob can accept and create follow record
+  await assertSucceeds(
+    bobDb.collection("follow_requests").doc(`${ALICE_UID}_${BOB_UID}`).update({
+      status: "ACCEPTED",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("follows").doc(`${ALICE_UID}_${BOB_UID}`).set({
+      followerUid: ALICE_UID,
+      targetUid: BOB_UID,
+      followerUsername: "alice_dev",
+      targetUsername: "bob_dev",
+      targetPrivate: true,
+      createdAt: pastDate(400),
+    })
+  );
+
+  // Aligned queries succeed
+  await assertSucceeds(bobDb.collection("follows").where("targetUid", "==", BOB_UID).get());
+  await assertSucceeds(aliceDb.collection("follow_requests").where("fromUid", "==", ALICE_UID).get());
+});
+
+test("Chat rooms and messages enforce memberUids isolation and edit/delete rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  // Direct chat lookup before creation should return non-existent instead of permission error
+  const emptyDmSnap = await assertSucceeds(bobDb.collection("chats").doc(`dm_${ALICE_UID}_${BOB_UID}`).get());
+  if (emptyDmSnap.exists) {
+    throw new Error("Expected DM doc not to exist yet");
+  }
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_1").set({
+      chatType: "DIRECT",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Charlie is not a member
+  await assertFails(charlieDb.collection("chats").doc("chat_1").get());
+  await assertFails(charlieDb.collection("chats").get());
+  await assertSucceeds(
+    bobDb.collection("chats").where("memberUids", "array-contains", BOB_UID).get()
+  );
+
+  // Alice sends message with denormalized memberUids
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_1").collection("messages").doc("msg_1").set({
+      chatId: "chat_1",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Merhaba Bob! İÖÜĞŞÇ ğşıçüö",
+      messageType: "TEXT",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice sends a GIF message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_1").collection("messages").doc("msg_gif_1").set({
+      chatId: "chat_1",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "İşte GIF",
+      messageType: "GIF",
+      mediaUrl: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+      mediaName: "sample.gif",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob can query messages with array-contains and react, but cannot edit Alice's text
+  await assertSucceeds(
+    bobDb
+      .collection("chats")
+      .doc("chat_1")
+      .collection("messages")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_1").collection("messages").doc("msg_1").update({
+      reactions: { [BOB_UID]: "👍" },
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_1").collection("messages").doc("msg_1").update({
+      text: "Tampered",
+      edited: true,
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc("chat_1").collection("messages").doc("msg_1").get()
+  );
+});
+
+test("Group chats enforce onlyAdminsCanMessage and full admin ownership transfer", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_1").set({
+      chatType: "GROUP",
+      createdBy: ALICE_UID,
+      groupName: "İmaChat Ekibi",
+      groupDescription: "Resmi duyuru ve ekip sohbeti",
+      groupPhotoUrl: "",
+      onlyAdminsCanMessage: true,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-admin Bob cannot send messages when onlyAdminsCanMessage is true
+  await assertFails(
+    bobDb.collection("chats").doc("group_1").collection("messages").doc("msg_bob").set({
+      chatId: "group_1",
+      senderId: BOB_UID,
+      senderName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Deneme",
+      messageType: "TEXT",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin Alice can send a message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_1").collection("messages").doc("msg_alice").set({
+      chatId: "group_1",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Hoş geldiniz",
+      messageType: "TEXT",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-admin Bob cannot update groupDescription or onlyAdminsCanMessage
+  await assertFails(
+    bobDb.collection("chats").doc("group_1").update({
+      onlyAdminsCanMessage: false,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Admin Alice transfers full admin ownership to Bob
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_1").update({
+      adminUids: [BOB_UID],
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // After transfer, Alice is no longer admin and cannot change group settings
+  await assertFails(
+    aliceDb.collection("chats").doc("group_1").update({
+      groupDescription: "Yetkisiz değişiklik",
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Bob is now admin and can update groupDescription & allow everyone to message
+  await assertSucceeds(
+    bobDb.collection("chats").doc("group_1").update({
+      groupDescription: "Herkese açık sohbet",
+      onlyAdminsCanMessage: false,
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Now Alice (as regular member) can send a message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_1").collection("messages").doc("msg_alice_2").set({
+      chatId: "group_1",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Teşekkürler",
+      messageType: "TEXT",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
+});
+
+test("Statuses, views, likes, comments, notifications, and reports enforce rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_1").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Günaydın İmaChat!",
+      fontSizeSp: 24,
+      textColorHex: "#FFFFFF",
+      backgroundColorHex: "#2878F0",
+      textAlign: "CENTER",
+      textPosition: "CENTER",
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 30,
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+
+  // Text/image status cannot exceed 30s; video status allows up to 60s
+  await assertFails(
+    aliceDb.collection("statuses").doc("st_too_long_text").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Too long",
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 45,
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_video_60").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "VIDEO",
+      textContent: "Video",
+      mediaUrl: "file://video.mp4",
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 60,
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("statuses").doc("st_video_65").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "VIDEO",
+      textContent: "Too long video",
+      mediaUrl: "file://video.mp4",
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 65,
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+
+  // Status with YouTube audio metadata succeeds; oversized musicDurationSec fails
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_music_1").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Müzikli durum",
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 15,
+      musicVideoId: "dQw4w9WgXcQ",
+      musicTitle: "Örnek Şarkı (Official Audio)",
+      musicArtist: "Sanatçı",
+      musicArtworkUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      musicDurationSec: 213,
+      musicStartSec: 45,
+      musicDisplayStyle: "HIDDEN",
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("statuses").doc("st_music_bad_style").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Geçersiz görünüm stili",
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 15,
+      musicVideoId: "dQw4w9WgXcQ",
+      musicDisplayStyle: "INVALID_STYLE",
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("statuses").doc("st_music_bad").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Hatalı müzik süresi",
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 15,
+      musicVideoId: "dQw4w9WgXcQ",
+      musicDurationSec: 9999,
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+
+  // Empty subcollection queries with aligned filters succeed
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_1").collection("views").where("authorUid", "==", ALICE_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("st_1").collection("comments").where("visibilityPublic", "==", true).get()
+  );
+
+  // Bob views, likes, comments, notifies Alice
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("st_1").collection("views").doc(BOB_UID).set({
+      viewerUid: BOB_UID,
+      authorUid: ALICE_UID,
+      viewerUsername: "bob_dev",
+      viewedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("st_1").collection("likes").doc(BOB_UID).set({
+      likerUid: BOB_UID,
+      authorUid: ALICE_UID,
+      visibilityPublic: true,
+      likerUsername: "bob_dev",
+      createdAt: pastDate(400),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("notifications").doc("notif_1").set({
+      recipientUid: ALICE_UID,
+      actorUid: BOB_UID,
+      actorUsername: "bob_dev",
+      actorDisplayName: "Bob",
+      type: "STATUS_LIKE",
+      title: "Durum beğenisi",
+      body: "Bob durumunu beğendi",
+      targetId: "st_1",
+      read: false,
+      createdAt: pastDate(300),
+    })
+  );
+
+  // Only Alice can read/update her notification
+  await assertFails(bobDb.collection("notifications").doc("notif_1").get());
+  await assertSucceeds(
+    aliceDb.collection("notifications").where("recipientUid", "==", ALICE_UID).get()
+  );
+  await assertSucceeds(aliceDb.collection("notifications").doc("notif_1").update({ read: true }));
+});
+
+test("Chat members can star messages personally and share/update live or timed location messages", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_loc").set({
+      chatType: "DIRECT",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_loc").collection("messages").doc("msg_loc_1").set({
+      chatId: "chat_loc",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Canlı Konum",
+      messageType: "LOCATION",
+      locationLat: 41.0082,
+      locationLng: 28.9784,
+      locationTitle: "Canlı Konum",
+      locationAddress: "Fatih, İstanbul",
+      locationLive: true,
+      locationActive: true,
+      locationExpiresAt: futureDate(3600000),
+      starredByUids: [],
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob can star the message for himself, but cannot spoof live coordinates of Alice's message
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_loc").collection("messages").doc("msg_loc_1").update({
+      starredByUids: [BOB_UID],
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("chat_loc").collection("messages").doc("msg_loc_1").update({
+      locationLat: 40.0,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Non-member Charlie cannot star or read
+  await assertFails(
+    charlieDb.collection("chats").doc("chat_loc").collection("messages").doc("msg_loc_1").update({
+      starredByUids: [CHARLIE_UID],
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Sender Alice can update live coordinates and stop sharing
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_loc").collection("messages").doc("msg_loc_1").update({
+      locationLat: 41.0369,
+      locationLng: 28.9850,
+      locationAddress: "Beyoğlu, İstanbul",
+      locationActive: false,
+      updatedAt: pastDate(200),
+    })
+  );
+});
+
+test("Enhanced multi-choice timed polls and private/public profile posts enforce strict rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  // Chat with multi-choice timed poll
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_poll").set({
+      chatType: "GROUP",
+      createdBy: ALICE_UID,
+      groupName: "Ekip",
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_poll").collection("messages").doc("poll_1").set({
+      chatId: "chat_poll",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Hangi gün buluşalım?",
+      messageType: "POLL",
+      pollQuestion: "Hangi gün buluşalım?",
+      pollOptions: ["Cumartesi", "Pazar", "Pazartesi"],
+      pollVotes: {},
+      pollAllowMultiple: true,
+      pollExpiresAt: futureDate(3600000),
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_poll").collection("messages").doc("poll_1").update({
+      pollVotes: { [BOB_UID]: "0,2" },
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Follow relation: Bob follows Alice, Charlie does NOT follow Alice
+  await assertSucceeds(
+    bobDb.collection("follows").doc(`${BOB_UID}_${ALICE_UID}`).set({
+      followerUid: BOB_UID,
+      targetUid: ALICE_UID,
+      followerUsername: "bob_dev",
+      targetUsername: "alice_dev",
+      targetPrivate: true,
+      createdAt: now,
+    })
+  );
+
+  // Alice (private account) creates a multi-photo post
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_priv_1").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      title: "Özel Anılar",
+      description: "Sadece takipçilerim görebilir",
+      imageUrls: ["data:image/jpeg;base64,AAA", "data:image/jpeg;base64,BBB"],
+      visibilityPublic: false,
+      audienceUids: [ALICE_UID, BOB_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Public post when public
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_pub_1").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      title: "Açık Paylaşım",
+      description: "Herkes görebilir",
+      imageUrls: ["data:image/jpeg;base64,CCC"],
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Follower Bob can read Alice's private post and aligned query
+  await assertSucceeds(bobDb.collection("posts").doc("post_priv_1").get());
+  await assertSucceeds(
+    bobDb
+      .collection("posts")
+      .where("authorUid", "==", ALICE_UID)
+      .where("audienceUids", "array-contains", BOB_UID)
+      .get()
+  );
+
+  // Non-follower Charlie CANNOT read Alice's private post or query without audience filter
+  await assertFails(charlieDb.collection("posts").doc("post_priv_1").get());
+  await assertFails(charlieDb.collection("posts").where("authorUid", "==", ALICE_UID).get());
+
+  // Charlie CAN read Alice's public post with aligned public filter
+  await assertSucceeds(charlieDb.collection("posts").doc("post_pub_1").get());
+  await assertSucceeds(
+    charlieDb
+      .collection("posts")
+      .where("authorUid", "==", ALICE_UID)
+      .where("visibilityPublic", "==", true)
+      .get()
+  );
+
+  // Non-owner cannot edit or delete Alice's post
+  await assertFails(
+    bobDb.collection("posts").doc("post_priv_1").update({
+      title: "Hacked",
+      updatedAt: pastDate(300),
+    })
+  );
+  await assertFails(bobDb.collection("posts").doc("post_priv_1").delete());
+
+  // Owner Alice can edit photos/title/description and delete post
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_priv_1").update({
+      title: "Güncellenmiş Başlık",
+      description: "Fotoğraf silindi",
+      imageUrls: ["data:image/jpeg;base64,AAA"],
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("posts").doc("post_pub_1").delete());
+});
+
+test("Channels enforce admin-only posting, suggestion filtering, subscriber anonymity, and reactions", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  // Alice creates a suggested channel and an unlisted channel
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_public").set({
+      name: "İmaChat Duyurular",
+      description: "Resmi güncellemeler",
+      ownerUid: ALICE_UID,
+      adminUids: [ALICE_UID],
+      showInSuggestions: true,
+      senderDisplayMode: "CUSTOM",
+      customSenderName: "Yayın Ekibi",
+      subscribersCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_hidden").set({
+      name: "Gizli Önerilmeyen Kanal",
+      description: "Önerilerde çıkmaz",
+      ownerUid: ALICE_UID,
+      adminUids: [ALICE_UID],
+      showInSuggestions: false,
+      senderDisplayMode: "HIDDEN",
+      customSenderName: "",
+      subscribersCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Suggestions query returns only showInSuggestions == true; unfiltered query fails for non-admin
+  await assertSucceeds(bobDb.collection("channels").where("showInSuggestions", "==", true).get());
+  await assertFails(bobDb.collection("channels").get());
+
+  // Bob subscribes privately (stored in owner-only channel_subscriptions)
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).collection("channel_subscriptions").doc("ch_public").set({
+      channelId: "ch_public",
+      channelName: "İmaChat Duyurular",
+      joinedAt: now,
+    })
+  );
+  // Charlie cannot inspect Bob's channel subscriptions!
+  await assertFails(
+    charlieDb.collection("users").doc(BOB_UID).collection("channel_subscriptions").get()
+  );
+
+  // Bob updates subscriber count +1
+  await assertSucceeds(
+    bobDb.collection("channels").doc("ch_public").update({
+      subscribersCount: 2,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Non-admin Bob CANNOT post messages to channel
+  await assertFails(
+    bobDb.collection("channels").doc("ch_public").collection("messages").doc("cm_bob").set({
+      channelId: "ch_public",
+      senderUid: BOB_UID,
+      senderDisplayLabel: "",
+      text: "Yetkisiz gönderi",
+      reactionCounts: {},
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin Alice posts a message with custom channel alias
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_public").collection("messages").doc("cm_1").set({
+      channelId: "ch_public",
+      senderUid: ALICE_UID,
+      senderDisplayLabel: "Yayın Ekibi",
+      text: "Yeni sürüm yayında!",
+      reactionCounts: {},
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Subscriber Bob can leave anonymous emoji reaction without seeing anyone else's identity
+  await assertSucceeds(
+    bobDb
+      .collection("channels").doc("ch_public")
+      .collection("messages").doc("cm_1")
+      .collection("user_reactions").doc(BOB_UID)
+      .set({
+        userId: BOB_UID,
+        emojis: ["❤️", "🔥"],
+        updatedAt: pastDate(400),
+      })
+  );
+  await assertSucceeds(
+    bobDb.collection("channels").doc("ch_public").collection("messages").doc("cm_1").update({
+      reactionCounts: { "❤️": 1, "🔥": 1 },
+      updatedAt: pastDate(400),
+    })
+  );
+  // Charlie CANNOT read Bob's channel reaction choices
+  await assertFails(
+    charlieDb
+      .collection("channels").doc("ch_public")
+      .collection("messages").doc("cm_1")
+      .collection("user_reactions").doc(BOB_UID)
+      .get()
+  );
+});
+
+test("Only @imachat can manage maintenance mode and outside-app system notifications; MESSAGE/GROUP notifications denied", async () => {
+  const IMACHAT_UID = "imachat_official_uid";
+  const imachatDb = testEnv.authenticatedContext(IMACHAT_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = pastDate();
+
+  // Seed public profiles for @imachat and regular user bob
+  await assertSucceeds(
+    imachatDb.collection("public_profiles").doc(IMACHAT_UID).set({
+      uid: IMACHAT_UID,
+      username: "imachat",
+      usernameLower: "imachat",
+      displayName: "İmaChat Resmi",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("public_profiles").doc(BOB_UID).set({
+      uid: BOB_UID,
+      username: "bob_dev",
+      usernameLower: "bob_dev",
+      displayName: "Bob",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Regular user Bob and unauthenticated user CANNOT update maintenance config
+  await assertFails(
+    bobDb.collection("app_config").doc("maintenance").set({
+      enabled: true,
+      title: "Bakım",
+      message: "Yetkisiz bakım",
+      updatedByUid: BOB_UID,
+      updatedByUsername: "bob_dev",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    unauthDb.collection("app_config").doc("maintenance").get()
+  );
+
+  // Official @imachat CAN enable/update maintenance mode; non-maintenance doc ids stay denied
+  await assertSucceeds(
+    imachatDb.collection("app_config").doc("maintenance").set({
+      enabled: true,
+      title: "Planlı Bakım",
+      message: "Sistem şu anda bakımda. Sadece giriş yapılabilir.",
+      updatedByUid: IMACHAT_UID,
+      updatedByUsername: "imachat",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    imachatDb.collection("app_config").doc("other_cfg").set({
+      enabled: true,
+      title: "X",
+      message: "Y",
+      updatedByUid: IMACHAT_UID,
+      updatedByUsername: "imachat",
+      updatedAt: now,
+    })
+  );
+
+  // Signed-in Bob CAN read maintenance config, but CANNOT delete or list
+  await assertSucceeds(bobDb.collection("app_config").doc("maintenance").get());
+  await assertFails(bobDb.collection("app_config").get());
+  await assertFails(imachatDb.collection("app_config").doc("maintenance").delete());
+
+  // Regular user Bob CANNOT create outside-app system notifications
+  await assertFails(
+    bobDb.collection("system_notifications").doc("sys_bob").set({
+      title: "Sahte Duyuru",
+      body: "Deneme",
+      senderUid: BOB_UID,
+      senderUsername: "bob_dev",
+      createdAt: now,
+    })
+  );
+
+  // Official @imachat CAN broadcast and delete outside-app system notifications
+  await assertSucceeds(
+    imachatDb.collection("system_notifications").doc("sys_1").set({
+      title: "Yeni Güncelleme",
+      body: "İmaChat yenilendi!",
+      senderUid: IMACHAT_UID,
+      senderUsername: "imachat",
+      createdAt: now,
+    })
+  );
+
+  // Signed-in Bob CAN read/list system notifications, CANNOT update or delete them
+  await assertSucceeds(bobDb.collection("system_notifications").get());
+  await assertSucceeds(bobDb.collection("system_notifications").doc("sys_1").get());
+  await assertFails(bobDb.collection("system_notifications").doc("sys_1").delete());
+  await assertFails(unauthDb.collection("system_notifications").get());
+  await assertSucceeds(imachatDb.collection("system_notifications").doc("sys_1").delete());
+
+  // Chat MESSAGE / GROUP notifications in notifications collection are DENIED
+  await assertFails(
+    bobDb.collection("notifications").doc("notif_msg").set({
+      recipientUid: IMACHAT_UID,
+      actorUid: BOB_UID,
+      actorUsername: "bob_dev",
+      actorDisplayName: "Bob",
+      type: "MESSAGE",
+      title: "Yeni Mesaj",
+      body: "Merhaba",
+      targetId: "chat_1",
+      read: false,
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("notifications").doc("notif_grp").set({
+      recipientUid: IMACHAT_UID,
+      actorUid: BOB_UID,
+      actorUsername: "bob_dev",
+      actorDisplayName: "Bob",
+      type: "GROUP",
+      title: "Grup Mesajı",
+      body: "Selam",
+      targetId: "chat_2",
+      read: false,
+      createdAt: now,
+    })
+  );
+});
+
+test("Only @imachat can view/manage all reports & requests, apply 1/3/7/30-day access bans, and delete user accounts", async () => {
+  const IMACHAT_UID = "imachat_official_uid";
+  const imachatDb = testEnv.authenticatedContext(IMACHAT_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate();
+
+  // Seed public profiles, users, and username index
+  await assertSucceeds(
+    imachatDb.collection("public_profiles").doc(IMACHAT_UID).set({
+      uid: IMACHAT_UID,
+      username: "imachat",
+      usernameLower: "imachat",
+      displayName: "İmaChat Resmi",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("public_profiles").doc(BOB_UID).set({
+      uid: BOB_UID,
+      username: "bob_dev",
+      usernameLower: "bob_dev",
+      displayName: "Bob",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).set({
+      uid: BOB_UID,
+      username: "bob_dev",
+      email: "bob@example.com",
+      displayName: "Bob",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("usernames").doc("bob_dev").set({
+      uid: BOB_UID,
+      username: "bob_dev",
+      email: "bob@example.com",
+      createdAt: now,
+    })
+  );
+
+  // Alice submits a complaint against Bob; Bob submits a support/feedback request
+  await assertSucceeds(
+    aliceDb.collection("reports").doc("rep_user_1").set({
+      reporterUid: ALICE_UID,
+      targetId: BOB_UID,
+      targetType: "USER",
+      reason: "Rahatsız edici davranış",
+      details: "Spam gönderiyor",
+      status: "OPEN",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("reports").doc("req_feedback_1").set({
+      reporterUid: BOB_UID,
+      targetId: "app_support",
+      targetType: "FEEDBACK",
+      reason: "Tema Talebi",
+      details: "Yeni tema eklenebilir mi?",
+      status: "OPEN",
+      createdAt: now,
+    })
+  );
+
+  // Regular users CANNOT list all reports or read/update/delete other users' reports
+  await assertFails(bobDb.collection("reports").get());
+  await assertFails(bobDb.collection("reports").doc("rep_user_1").get());
+  await assertFails(
+    aliceDb.collection("reports").doc("rep_user_1").update({
+      status: "RESOLVED",
+      resolvedByUid: ALICE_UID,
+      resolvedAt: now,
+    })
+  );
+  await assertFails(aliceDb.collection("reports").doc("rep_user_1").delete());
+
+  // Official @imachat CAN list all reports/requests, resolve, and delete them
+  await assertSucceeds(imachatDb.collection("reports").get());
+  await assertSucceeds(imachatDb.collection("reports").doc("rep_user_1").get());
+  await assertSucceeds(imachatDb.collection("reports").doc("req_feedback_1").get());
+  await assertSucceeds(
+    imachatDb.collection("reports").doc("rep_user_1").update({
+      status: "RESOLVED",
+      resolutionNote: "İncelendi",
+      resolvedByUid: IMACHAT_UID,
+      resolvedAt: pastDate(50),
+    })
+  );
+
+  // Regular users CANNOT create, list, or edit user_moderation records
+  await assertFails(
+    aliceDb.collection("user_moderation").doc(BOB_UID).set({
+      uid: BOB_UID,
+      status: "SUSPENDED",
+      reason: "Yetkisiz engel",
+      durationLabel: "1 Gün",
+      suspendedUntil: futureDate(),
+      updatedByUid: ALICE_UID,
+      updatedByUsername: "alice_dev",
+      updatedAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("user_moderation").get());
+
+  // Official @imachat CAN apply 1, 3, 7, and 30-day (1 Ay) access bans to Bob
+  for (const [days, label] of [
+    [1, "1 Gün"],
+    [3, "3 Gün"],
+    [7, "7 Gün"],
+    [30, "1 Ay"],
+  ]) {
+    await assertSucceeds(
+      imachatDb.collection("user_moderation").doc(BOB_UID).set({
+        uid: BOB_UID,
+        status: "SUSPENDED",
+        reason: "Topluluk kuralları ihlali",
+        durationLabel: label,
+        suspendedUntil: new Date(Date.now() + days * 86_400_000),
+        updatedByUid: IMACHAT_UID,
+        updatedByUsername: "imachat",
+        updatedAt: now,
+      })
+    );
+  }
+
+  // Invalid duration label or self-moderation by @imachat are rejected
+  await assertFails(
+    imachatDb.collection("user_moderation").doc(BOB_UID).set({
+      uid: BOB_UID,
+      status: "SUSPENDED",
+      reason: "Geçersiz süre",
+      durationLabel: "99 Gün",
+      suspendedUntil: futureDate(),
+      updatedByUid: IMACHAT_UID,
+      updatedByUsername: "imachat",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    imachatDb.collection("user_moderation").doc(IMACHAT_UID).set({
+      uid: IMACHAT_UID,
+      status: "SUSPENDED",
+      reason: "Self ban",
+      durationLabel: "1 Gün",
+      suspendedUntil: futureDate(),
+      updatedByUid: IMACHAT_UID,
+      updatedByUsername: "imachat",
+      updatedAt: now,
+    })
+  );
+
+  // Bob CAN read his own moderation record (to see lock screen), Alice CANNOT read Bob's moderation record
+  await assertSucceeds(bobDb.collection("user_moderation").doc(BOB_UID).get());
+  await assertFails(aliceDb.collection("user_moderation").doc(BOB_UID).get());
+
+  // Alice CANNOT delete Bob's account/profile/username; @imachat CAN permanently delete Bob's account
+  await assertFails(aliceDb.collection("public_profiles").doc(BOB_UID).delete());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).delete());
+  await assertFails(aliceDb.collection("usernames").doc("bob_dev").delete());
+
+  await assertSucceeds(
+    imachatDb.collection("user_moderation").doc(BOB_UID).set({
+      uid: BOB_UID,
+      status: "DELETED",
+      reason: "Hesap @imachat tarafından kalıcı olarak silindi.",
+      durationLabel: "Kalıcı Silme",
+      suspendedUntil: null,
+      updatedByUid: IMACHAT_UID,
+      updatedByUsername: "imachat",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(imachatDb.collection("public_profiles").doc(BOB_UID).delete());
+  await assertSucceeds(imachatDb.collection("users").doc(BOB_UID).delete());
+  await assertSucceeds(imachatDb.collection("usernames").doc("bob_dev").delete());
+  await assertSucceeds(imachatDb.collection("reports").doc("req_feedback_1").delete());
+});
+
+test("Status overlays, interactive polls, allowShare toggle, and chat STATUS_SHARE/STATUS_REPLY messages enforce rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  // Alice creates a followers-only status (audience includes Bob, NOT Charlie) with multi-overlays, poll, and allowShare=true
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_vertical_poll").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Hafta sonu planı",
+      fontSizeSp: 24,
+      textColorHex: "#FFFFFF",
+      backgroundColorHex: "#2878F0",
+      textAlign: "CENTER",
+      textPosition: "CENTER",
+      overlays: [
+        {
+          id: "txt_1",
+          kind: "TEXT",
+          text: "Hafta sonu planı",
+          fontSizeSp: 24,
+          textColorHex: "#FFFFFF",
+          bgColorHex: "#000000",
+          textAlign: "CENTER",
+          x: 0.0,
+          y: -0.2,
+          scale: 1.0,
+        },
+        {
+          id: "em_1",
+          kind: "EMOJI",
+          text: "🔥",
+          fontSizeSp: 40,
+          textColorHex: "#FFFFFF",
+          bgColorHex: "TRANSPARENT",
+          textAlign: "CENTER",
+          x: 0.15,
+          y: 0.1,
+          scale: 1.2,
+        },
+      ],
+      pollQuestion: "Ne yapalım?",
+      pollOptions: ["Kahve", "Sinema", "Yürüyüş"],
+      pollVotes: {},
+      pollOffsetX: 0.0,
+      pollOffsetY: 0.14,
+      pollScale: 1.0,
+      allowShare: true,
+      privacy: "FOLLOWERS",
+      visibilityPublic: false,
+      audienceUids: [ALICE_UID, BOB_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 15,
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+
+  // Audience member Bob can vote in the poll (only his own uid key, option '0'..'3')
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("st_vertical_poll").update({
+      [`pollVotes.${BOB_UID}`]: "1",
+    })
+  );
+
+  // Bob CANNOT spoof Alice's vote or submit an out-of-range option index
+  await assertFails(
+    bobDb.collection("statuses").doc("st_vertical_poll").update({
+      [`pollVotes.${ALICE_UID}`]: "0",
+    })
+  );
+  await assertFails(
+    bobDb.collection("statuses").doc("st_vertical_poll").update({
+      [`pollVotes.${BOB_UID}`]: "9",
+    })
+  );
+
+  // Non-audience Charlie CANNOT vote or read followers-only status
+  await assertFails(charlieDb.collection("statuses").doc("st_vertical_poll").get());
+  await assertFails(
+    charlieDb.collection("statuses").doc("st_vertical_poll").update({
+      [`pollVotes.${CHARLIE_UID}`]: "0",
+    })
+  );
+
+  // Non-author Bob CANNOT toggle allowShare; Author Alice CAN toggle allowShare off and on
+  await assertFails(
+    bobDb.collection("statuses").doc("st_vertical_poll").update({
+      allowShare: false,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_vertical_poll").update({
+      allowShare: false,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_vertical_poll").update({
+      allowShare: true,
+    })
+  );
+
+  // Bob creates DM with Alice and sends STATUS_SHARE and STATUS_REPLY messages with non-playing preview metadata
+  await assertSucceeds(
+    bobDb.collection("chats").doc(`dm_${ALICE_UID}_${BOB_UID}`).set({
+      chatType: "DIRECT",
+      createdBy: BOB_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("chats").doc(`dm_${ALICE_UID}_${BOB_UID}`).collection("messages").doc("msg_status_share").set({
+      chatId: `dm_${ALICE_UID}_${BOB_UID}`,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Buna mutlaka bak!",
+      messageType: "STATUS_SHARE",
+      sharedStatusId: "st_vertical_poll",
+      sharedStatusAuthorName: "Alice",
+      sharedStatusAuthorUsername: "alice_dev",
+      sharedStatusType: "TEXT",
+      sharedStatusText: "Hafta sonu planı",
+      sharedStatusBgHex: "#2878F0",
+      sharedStatusTextColorHex: "#FFFFFF",
+      sharedStatusPollQuestion: "Ne yapalım?",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("chats").doc(`dm_${ALICE_UID}_${BOB_UID}`).collection("messages").doc("msg_status_reply").set({
+      chatId: `dm_${ALICE_UID}_${BOB_UID}`,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Sinema harika olur!",
+      messageType: "STATUS_REPLY",
+      sharedStatusId: "st_vertical_poll",
+      sharedStatusAuthorName: "Alice",
+      sharedStatusAuthorUsername: "alice_dev",
+      sharedStatusType: "TEXT",
+      sharedStatusText: "Hafta sonu planı",
+      sharedStatusBgHex: "#2878F0",
+      sharedStatusTextColorHex: "#FFFFFF",
+      sharedStatusPollQuestion: "Ne yapalım?",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Message delivery/read timestamps and status catalog musicAudioUrl validate cleanly", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_receipts").set({
+      chatType: "DIRECT",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_receipts").collection("messages").doc("msg_r1").set({
+      chatId: "chat_receipts",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Teslim ve okundu bilgisi testi",
+      messageType: "TEXT",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob marks message delivered & read with per-user timestamp maps
+  await assertSucceeds(
+    bobDb.collection("chats").doc("chat_receipts").collection("messages").doc("msg_r1").update({
+      deliveredToUids: [BOB_UID],
+      deliveredAtBy: { [BOB_UID]: pastDate(800) },
+      readByUids: [BOB_UID],
+      readAtBy: { [BOB_UID]: pastDate(400) },
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Status with full playable catalog musicAudioUrl & longer catalog track id succeeds
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_catalog_audio").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Müzikli durum testi",
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 15,
+      musicVideoId: "cat_gece_melodisi_01_lo_fi_ambient_chill_track",
+      musicTitle: "Gece Melodisi",
+      musicArtist: "İmaChat Sound",
+      musicArtworkUrl: "https://example.com/cover.jpg",
+      musicAudioUrl: "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/sample.m4a",
+      musicDurationSec: 30,
+      musicStartSec: 5,
+      musicDisplayStyle: "GLASS_PILL",
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+
+  // Music-only status with long signed musicAudioUrl (1500 chars) succeeds
+  const longMusicUrl = "https://cdns-preview.dzcdn.net/stream/sample.mp3?" + "sig=".padEnd(1400, "a");
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_music_only_long").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "🎵 Gece Melodisi",
+      fontSizeSp: 24,
+      textColorHex: "#FFFFFF",
+      backgroundColorHex: "#2878F0",
+      textAlign: "CENTER",
+      textPosition: "CENTER",
+      mediaScale: 1.0,
+      mediaOffsetX: 0.0,
+      mediaOffsetY: 0.0,
+      textScale: 1.0,
+      textOffsetX: 0.0,
+      textOffsetY: 0.0,
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      allowShare: true,
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 10,
+      musicVideoId: "dz_987654321",
+      musicTitle: "Gece Melodisi",
+      musicArtist: "İmaChat Sound",
+      musicArtworkUrl: "https://example.com/cover.jpg",
+      musicAudioUrl: longMusicUrl,
+      musicDurationSec: 30,
+      musicStartSec: 0,
+      musicDisplayStyle: "GLASS_PILL",
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+
+  // Full 43-field stress test (IMAGE + overlays + poll + music + all transforms) succeeds under 1000-expr limit
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_all_fields_stress").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      authorPhotoUrl: "https://example.com/avatar.jpg",
+      statusType: "IMAGE",
+      textContent: "Tam özellikli müzikli durum testi",
+      mediaUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      fontSizeSp: 24,
+      textColorHex: "#FFFFFF",
+      backgroundColorHex: "#2878F0",
+      textAlign: "CENTER",
+      textPosition: "CENTER",
+      mediaScale: 1.2,
+      mediaOffsetX: 0.05,
+      mediaOffsetY: -0.05,
+      textScale: 1.1,
+      textOffsetX: 0.0,
+      textOffsetY: -0.2,
+      overlays: [{ id: "ov1", kind: "TEXT", text: "Selam", fontSizeSp: 24, textColorHex: "#FFFFFF", bgColorHex: "#000000", textAlign: "CENTER", x: 0.0, y: 0.0, scale: 1.0 }],
+      pollQuestion: "Beğendiniz mi?",
+      pollOptions: ["Evet", "Süper"],
+      pollVotes: {},
+      pollOffsetX: 0.0,
+      pollOffsetY: 0.14,
+      pollScale: 1.0,
+      allowShare: true,
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 25,
+      musicVideoId: "it_123456789",
+      musicTitle: "Gece Melodisi",
+      musicArtist: "İmaChat Sound",
+      musicArtworkUrl: "https://example.com/cover.jpg",
+      musicAudioUrl: longMusicUrl,
+      musicDurationSec: 30,
+      musicStartSec: 0,
+      musicDisplayStyle: "GLASS_PILL",
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+});
+
+test("Unlimited bans, account appeals/reopening, and @imachat channel moderation enforce strict rules", async () => {
+  const IMACHAT_UID = "imachat_official_uid";
+  const imachatDb = testEnv.authenticatedContext(IMACHAT_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    imachatDb.collection("public_profiles").doc(IMACHAT_UID).set({
+      uid: IMACHAT_UID,
+      username: "imachat",
+      usernameLower: "imachat",
+      displayName: "İmaChat Resmi",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // @imachat applies unlimited ("Sınırsız") suspension to Bob (suspendedUntil == null)
+  await assertSucceeds(
+    imachatDb.collection("user_moderation").doc(BOB_UID).set({
+      uid: BOB_UID,
+      status: "SUSPENDED",
+      reason: "Sınırsız erişim engeli",
+      durationLabel: "Sınırsız",
+      suspendedUntil: null,
+      updatedByUid: IMACHAT_UID,
+      updatedByUsername: "imachat",
+      updatedAt: now,
+    })
+  );
+
+  // Bob submits an APPEAL report and can query his own reports
+  await assertSucceeds(
+    bobDb.collection("reports").doc("appeal_bob_1").set({
+      reporterUid: BOB_UID,
+      targetId: BOB_UID,
+      targetType: "APPEAL",
+      reason: "Hesap Açma Talebi",
+      details: "Kurallara uyacağım, hesabımın açılmasını rica ederim.",
+      status: "OPEN",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("reports").where("reporterUid", "==", BOB_UID).get());
+
+  // Bob CANNOT reopen his own account; @imachat CAN accept appeal and reopen Bob
+  await assertFails(
+    bobDb.collection("user_moderation").doc(BOB_UID).set({
+      uid: BOB_UID,
+      status: "ACTIVE",
+      reason: "",
+      durationLabel: "",
+      suspendedUntil: null,
+      updatedByUid: BOB_UID,
+      updatedByUsername: "bob_dev",
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertSucceeds(
+    imachatDb.collection("user_moderation").doc(BOB_UID).set({
+      uid: BOB_UID,
+      status: "ACTIVE",
+      reason: "",
+      durationLabel: "",
+      suspendedUntil: null,
+      updatedByUid: IMACHAT_UID,
+      updatedByUsername: "imachat",
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertSucceeds(
+    imachatDb.collection("reports").doc("appeal_bob_1").update({
+      status: "RESOLVED",
+      resolutionNote: "İtiraz kabul edildi ve hesap yeniden açıldı.",
+      resolvedByUid: IMACHAT_UID,
+      resolvedAt: pastDate(100),
+    })
+  );
+
+  // Alice creates a channel; cannot self-moderate or forge moderationStatus != ACTIVE at creation
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_mod_test").set({
+      name: "Teknoloji Kanalı",
+      description: "Haberler",
+      ownerUid: ALICE_UID,
+      adminUids: [ALICE_UID],
+      showInSuggestions: false,
+      senderDisplayMode: "HIDDEN",
+      customSenderName: "",
+      subscribersCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("channels").doc("ch_mod_test").update({
+      moderationStatus: "CLOSED",
+      updatedAt: pastDate(50),
+    })
+  );
+
+  // Official @imachat can list all channels (including unlisted) and suspend/close/reopen channels
+  await assertSucceeds(imachatDb.collection("channels").get());
+  await assertSucceeds(
+    imachatDb.collection("channels").doc("ch_mod_test").update({
+      moderationStatus: "SUSPENDED",
+      moderationReason: "Geçici erişim engeli",
+      moderationDurationLabel: "Sınırsız",
+      moderatedUntil: null,
+      moderatedByUid: IMACHAT_UID,
+      moderatedAt: pastDate(50),
+      updatedAt: pastDate(50),
+    })
+  );
+
+  // Restricted channel blocks posting and new subscriptions, while leaving (-1) stays allowed
+  await assertFails(
+    aliceDb.collection("channels").doc("ch_mod_test").collection("messages").doc("cm_blocked").set({
+      channelId: "ch_mod_test",
+      senderUid: ALICE_UID,
+      senderDisplayLabel: "",
+      text: "Engelli kanal mesajı",
+      reactionCounts: {},
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("channels").doc("ch_mod_test").update({
+      subscribersCount: 2,
+      updatedAt: pastDate(40),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("channels").doc("ch_mod_test").update({
+      subscribersCount: 0,
+      updatedAt: pastDate(35),
+    })
+  );
+
+  // @imachat closes and then reopens the channel; Alice can post again after reopening
+  await assertSucceeds(
+    imachatDb.collection("channels").doc("ch_mod_test").update({
+      moderationStatus: "CLOSED",
+      moderationReason: "Kanal kapatıldı",
+      moderationDurationLabel: "Kalıcı Kapatma",
+      moderatedUntil: null,
+      moderatedByUid: IMACHAT_UID,
+      moderatedAt: pastDate(30),
+      updatedAt: pastDate(30),
+    })
+  );
+  await assertSucceeds(
+    imachatDb.collection("channels").doc("ch_mod_test").update({
+      moderationStatus: "ACTIVE",
+      moderationReason: "",
+      moderationDurationLabel: "",
+      moderatedUntil: null,
+      moderatedByUid: IMACHAT_UID,
+      moderatedAt: pastDate(20),
+      updatedAt: pastDate(20),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_mod_test").collection("messages").doc("cm_reopened").set({
+      channelId: "ch_mod_test",
+      senderUid: ALICE_UID,
+      senderDisplayLabel: "",
+      text: "Kanal yeniden açıldı!",
+      reactionCounts: {},
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Official İmaChat Kanalı enforces @imachat ownership and notifications allow marking read cleanly", async () => {
+  const IMACHAT_UID = "imachat_official_uid";
+  const imachatDb = testEnv.authenticatedContext(IMACHAT_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    imachatDb.collection("public_profiles").doc(IMACHAT_UID).set({
+      uid: IMACHAT_UID,
+      username: "imachat",
+      usernameLower: "imachat",
+      displayName: "İmaChat Resmi",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Regular user CANNOT claim ownership or admin rights on official_imachat_channel
+  await assertFails(
+    aliceDb.collection("channels").doc("official_imachat_channel").set({
+      name: "Sahte İmaChat Kanalı",
+      description: "Yetkisiz",
+      photoUrl: "",
+      ownerUid: ALICE_UID,
+      adminUids: [ALICE_UID],
+      showInSuggestions: true,
+      senderDisplayMode: "CUSTOM",
+      customSenderName: "@imachat",
+      subscribersCount: 0,
+      lastMessageText: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-zero subscribersCount on bootstrap by non-@imachat is also rejected
+  await assertFails(
+    aliceDb.collection("channels").doc("official_imachat_channel").set({
+      name: "İmaChat Kanalı",
+      description: "Resmi kanal",
+      photoUrl: "",
+      ownerUid: IMACHAT_UID,
+      adminUids: [IMACHAT_UID],
+      showInSuggestions: true,
+      senderDisplayMode: "CUSTOM",
+      customSenderName: "@imachat",
+      subscribersCount: 5,
+      lastMessageText: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Signed-in user can bootstrap official_imachat_channel ONLY for real @imachat with 0 subscribers
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("official_imachat_channel").set({
+      name: "İmaChat Kanalı",
+      description: "İmaChat resmi duyuru, güncelleme ve yenilik kanalı.",
+      photoUrl: "",
+      ownerUid: IMACHAT_UID,
+      adminUids: [IMACHAT_UID],
+      showInSuggestions: true,
+      senderDisplayMode: "CUSTOM",
+      customSenderName: "@imachat",
+      subscribersCount: 0,
+      lastMessageText: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Regular user CANNOT post to official_imachat_channel; @imachat CAN post
+  await assertFails(
+    aliceDb.collection("channels").doc("official_imachat_channel").collection("messages").doc("m_fail").set({
+      channelId: "official_imachat_channel",
+      senderUid: ALICE_UID,
+      senderDisplayLabel: "@imachat",
+      text: "Yetkisiz duyuru",
+      reactionCounts: {},
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    imachatDb.collection("channels").doc("official_imachat_channel").collection("messages").doc("m_ok").set({
+      channelId: "official_imachat_channel",
+      senderUid: IMACHAT_UID,
+      senderDisplayLabel: "@imachat",
+      text: "Resmi İmaChat Kanalı yayında!",
+      reactionCounts: {},
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Notification with long actorUsername (>30 up to 60 chars) can be created and marked read cleanly
+  const longUsername = "uzun_kullanici_adi_test_1234567890_abcdef";
+  await assertSucceeds(
+    bobDb.collection("notifications").doc("notif_long_actor").set({
+      recipientUid: ALICE_UID,
+      actorUid: BOB_UID,
+      actorUsername: longUsername,
+      actorDisplayName: "Bob",
+      type: "NEW_FOLLOWER",
+      title: "Yeni takipçi",
+      body: "Bob seni takip etmeye başladı",
+      targetId: BOB_UID,
+      read: false,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("notifications").doc("notif_long_actor").update({ read: true })
+  );
+  // Recipient cannot alter other notification fields while marking read
+  await assertFails(
+    aliceDb.collection("notifications").doc("notif_long_actor").update({
+      read: true,
+      title: "Değiştirilmiş başlık",
+    })
+  );
+});
+
+test("Channel deletion works for owners and @imachat (with messages), and recipients can single/batch delete notifications", async () => {
+  const IMACHAT_UID = "imachat_official_uid";
+  const imachatDb = testEnv.authenticatedContext(IMACHAT_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    imachatDb.collection("public_profiles").doc(IMACHAT_UID).set({
+      uid: IMACHAT_UID,
+      username: "imachat",
+      usernameLower: "imachat",
+      displayName: "İmaChat Resmi",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice creates two channels, each with a message
+  for (const chId of ["ch_owner_del", "ch_admin_del"]) {
+    await assertSucceeds(
+      aliceDb.collection("channels").doc(chId).set({
+        name: `Kanal ${chId}`,
+        description: "Test",
+        ownerUid: ALICE_UID,
+        adminUids: [ALICE_UID],
+        showInSuggestions: true,
+        senderDisplayMode: "HIDDEN",
+        customSenderName: "",
+        subscribersCount: 1,
+        createdAt: now,
+        updatedAt: now,
+      })
+    );
+    await assertSucceeds(
+      aliceDb.collection("channels").doc(chId).collection("messages").doc("msg_1").set({
+        channelId: chId,
+        senderUid: ALICE_UID,
+        senderDisplayLabel: "",
+        text: "Test duyuru",
+        reactionCounts: {},
+        createdAt: now,
+        updatedAt: now,
+      })
+    );
+  }
+
+  // Non-owner Bob cannot delete Alice's channel or its message
+  await assertFails(
+    bobDb.collection("channels").doc("ch_owner_del").collection("messages").doc("msg_1").delete()
+  );
+  await assertFails(
+    bobDb.collection("channels").doc("ch_owner_del").delete()
+  );
+
+  // Owner Alice deletes her channel messages then channel
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_owner_del").collection("messages").doc("msg_1").delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_owner_del").delete()
+  );
+
+  // @imachat (even though not in adminUids/ownerUid) deletes Alice's second channel messages then channel
+  await assertSucceeds(
+    imachatDb.collection("channels").doc("ch_admin_del").collection("messages").doc("msg_1").delete()
+  );
+  await assertSucceeds(
+    imachatDb.collection("channels").doc("ch_admin_del").delete()
+  );
+
+  // Notifications: Bob sends 3 notifications to Alice
+  for (const nId of ["n_del_1", "n_del_2", "n_del_3"]) {
+    await assertSucceeds(
+      bobDb.collection("notifications").doc(nId).set({
+        recipientUid: ALICE_UID,
+        actorUid: BOB_UID,
+        actorUsername: "bob_dev",
+        actorDisplayName: "Bob",
+        type: "NEW_FOLLOWER",
+        title: `Bildirim ${nId}`,
+        body: `Detaylı bildirim içeriği ${nId}`,
+        targetId: BOB_UID,
+        read: false,
+        createdAt: now,
+      })
+    );
+  }
+
+  // Non-recipient Bob cannot delete Alice's notifications
+  await assertFails(bobDb.collection("notifications").doc("n_del_1").delete());
+
+  // Recipient Alice can single-delete and batch-delete her own notifications
+  await assertSucceeds(aliceDb.collection("notifications").doc("n_del_1").delete());
+  const batch = aliceDb.batch();
+  batch.delete(aliceDb.collection("notifications").doc("n_del_2"));
+  batch.delete(aliceDb.collection("notifications").doc("n_del_3"));
+  await assertSucceeds(batch.commit());
+});
+
+
+

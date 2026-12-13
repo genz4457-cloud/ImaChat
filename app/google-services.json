@@ -1,0 +1,232 @@
+{
+  "project_info": {
+    "project_number": "140458221589",
+    "project_id": "gen-lang-client-0491992153",
+    "storage_bucket": "gen-lang-client-0491992153.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:140458221589:android:133f193f3b21bf6f592e1c",
+        "android_client_info": {
+          "package_name": "com.aistudio.imachat.bwqvnr"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "140458221589-kvrqvo0rl2fjsob7ecmdl9bae9gt0974.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.imachat.bwqvnr",
+            "certificate_hash": "d45542de02492e50c951ade0df7239630d40d63b"
+          }
+        },
+        {
+          "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCzPTQTkfUO-Gl6XzLpnBw9HzmbU7cISWA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:140458221589:android:c17faff2e83d4256592e1c",
+        "android_client_info": {
+          "package_name": "com.aistudio.imachat.qrxmtv"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "140458221589-p5h0uj5rgkdigfko576aooa46a74kk67.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.imachat.qrxmtv",
+            "certificate_hash": "d14e9865abc99e26fd057c6c5d79cd7ab556a384"
+          }
+        },
+        {
+          "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCzPTQTkfUO-Gl6XzLpnBw9HzmbU7cISWA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:140458221589:android:7d4a19977a7aec6b592e1c",
+        "android_client_info": {
+          "package_name": "com.aistudio.imachat.vxkqmr"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "140458221589-33ehqjue3ke2v1hsknod8j2ghhb8uon1.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.imachat.vxkqmr",
+            "certificate_hash": "c4cc2ea8349b1cca416803d2c6371a1a2c10ac6c"
+          }
+        },
+        {
+          "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCzPTQTkfUO-Gl6XzLpnBw9HzmbU7cISWA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:140458221589:android:3f41d012d69d3b8a592e1c",
+        "android_client_info": {
+          "package_name": "com.aistudio.imachat.x7k9pm"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "140458221589-gj6q3gk0svv9ricv1a9gnbq255ltkq4r.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.imachat.x7k9pm",
+            "certificate_hash": "bbd1e565bc8d732be2017b0143b221c1ed700a10"
+          }
+        },
+        {
+          "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCzPTQTkfUO-Gl6XzLpnBw9HzmbU7cISWA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:140458221589:android:62845789741bf15e592e1c",
+        "android_client_info": {
+          "package_name": "com.aistudio.imalyapp.mskp"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "140458221589-g74ada1kmh5atag8pkhcu0s4hm30m4mu.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.imalyapp.mskp",
+            "certificate_hash": "6ae78660b60bfd7f0cfe906979a6ed5bfdbb1e6e"
+          }
+        },
+        {
+          "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCzPTQTkfUO-Gl6XzLpnBw9HzmbU7cISWA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:140458221589:android:6f38840f6ee51eed592e1c",
+        "android_client_info": {
+          "package_name": "com.imachat.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "140458221589-l3k1pn61urkc518u28c4reoqnrgc3rkv.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.imachat.app",
+            "certificate_hash": "ae8ad39a57399808c7748e8a7b7a05f83d15fd66"
+          }
+        },
+        {
+          "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCzPTQTkfUO-Gl6XzLpnBw9HzmbU7cISWA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "140458221589-ajbojkhodpa1sp2mkpa4aqa6h6rudisr.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

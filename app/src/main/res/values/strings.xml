@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">İmaChat</string>
+    <string name="nav_chats">Sohbet</string>
+    <string name="nav_status">Durum</string>
+    <string name="nav_profile">Profil</string>
+    <string name="nav_settings">Ayarlar</string>
+    <string name="brand_tagline">Modern ve Güvenli Mesajlaşma</string>
+    <string name="auth_login_title">Tekrar Hoş Geldin</string>
+    <string name="auth_register_title">Hesap Oluştur</string>
+    <string name="auth_identifier_label">E-posta veya kullanıcı adı</string>
+    <string name="auth_password_label">Şifre</string>
+    <string name="auth_login_cta">Giriş Yap</string>
+    <string name="auth_register_cta">Kayıt Ol</string>
+    <string name="empty_chats_title">Henüz sohbet yok</string>
+    <string name="empty_statuses_title">Henüz durum paylaşılmamış</string>
+    <string name="empty_followers_title">Henüz takipçi yok</string>
+    <string name="empty_notifications_title">Bildirim bulunmuyor</string>
+</resources>
