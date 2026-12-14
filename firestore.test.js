@@ -2086,5 +2086,703 @@ test("Channel deletion works for owners and @imachat (with messages), and recipi
   await assertSucceeds(batch.commit());
 });
 
+test("Status music positioning (COMPACT_CHIP), privacy audience isolation, and @imachat profile freeze sync enforce rules", async () => {
+  const IMACHAT_UID = "imachat_official_uid";
+  const imachatDb = testEnv.authenticatedContext(IMACHAT_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
 
+  await assertSucceeds(
+    imachatDb.collection("public_profiles").doc(IMACHAT_UID).set({
+      uid: IMACHAT_UID,
+      username: "imachat",
+      usernameLower: "imachat",
+      displayName: "İmaChat Resmi",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("public_profiles").doc(BOB_UID).set({
+      uid: BOB_UID,
+      username: "bob_dev",
+      usernameLower: "bob_dev",
+      displayName: "Bob",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // @imachat can freeze and unfreeze Bob's public profile; Charlie cannot
+  await assertFails(
+    charlieDb.collection("public_profiles").doc(BOB_UID).update({
+      accountFrozen: true,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    imachatDb.collection("public_profiles").doc(BOB_UID).update({
+      accountFrozen: true,
+      updatedAt: pastDate(450),
+    })
+  );
+  await assertSucceeds(
+    imachatDb.collection("public_profiles").doc(BOB_UID).update({
+      accountFrozen: false,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // COMPACT_CHIP + musicOffsetX/Y/Scale succeeds; invalid non-number musicScale fails
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_compact_music").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Küçük müzik kartı testi",
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 30,
+      musicVideoId: "dQw4w9WgXcQ",
+      musicTitle: "Örnek Şarkı",
+      musicArtist: "Sanatçı",
+      musicArtworkUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      musicDurationSec: 180,
+      musicStartSec: 10,
+      musicDisplayStyle: "COMPACT_CHIP",
+      musicOffsetX: 0.12,
+      musicOffsetY: -0.25,
+      musicScale: 0.85,
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("statuses").doc("st_compact_music_bad_scale").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Geçersiz ölçek",
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 30,
+      musicVideoId: "dQw4w9WgXcQ",
+      musicDisplayStyle: "COMPACT_CHIP",
+      musicScale: "big",
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+
+  // CLOSE_FRIENDS ("Seçili Kişiler") permits selected Bob and blocks unselected Charlie
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_selected_only").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Sadece Bob görsün",
+      privacy: "CLOSE_FRIENDS",
+      visibilityPublic: false,
+      audienceUids: [ALICE_UID, BOB_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 30,
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("statuses").doc("st_selected_only").get());
+  await assertFails(charlieDb.collection("statuses").doc("st_selected_only").get());
+
+  // FOLLOWERS status blocks non-follower Charlie even if in stale audienceUids until follow doc exists
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_followers_strict").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Takipçi kontrolü",
+      privacy: "FOLLOWERS",
+      visibilityPublic: false,
+      audienceUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 30,
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+  await assertFails(charlieDb.collection("statuses").doc("st_followers_strict").get());
+  await assertSucceeds(
+    charlieDb.collection("follows").doc(`${CHARLIE_UID}_${ALICE_UID}`).set({
+      followerUid: CHARLIE_UID,
+      targetUid: ALICE_UID,
+      followerUsername: "charlie_dev",
+      targetUsername: "alice_dev",
+      targetPrivate: false,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(charlieDb.collection("statuses").doc("st_followers_strict").get());
+});
+
+test("Profile posts likes, comments, share/comment controls, and owner-only saved_posts enforce strict rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  // Alice creates a public post with comments and shares enabled and counters hidden
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_interact_1").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      title: "Yeni Gönderi",
+      description: "Etkileşim testi",
+      imageUrls: ["data:image/jpeg;base64,AAA"],
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      likesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      hideLikeCount: true,
+      hideCommentCount: false,
+      hideShareCount: true,
+      allowComments: true,
+      allowShare: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob likes the post and increments likesCount
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_interact_1").collection("likes").doc(BOB_UID).set({
+      likerUid: BOB_UID,
+      authorUid: ALICE_UID,
+      visibilityPublic: true,
+      likerUsername: "bob_dev",
+      likerDisplayName: "Bob",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_interact_1").update({
+      likesCount: 1,
+    })
+  );
+
+  // Bob comments on the post and increments commentsCount
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_interact_1").collection("comments").doc("c_bob_1").set({
+      postId: "post_interact_1",
+      authorUid: ALICE_UID,
+      commenterUid: BOB_UID,
+      visibilityPublic: true,
+      commenterUsername: "bob_dev",
+      commenterDisplayName: "Bob",
+      text: "Harika fotoğraf!",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_interact_1").update({
+      commentsCount: 1,
+    })
+  );
+
+  // Bob saves the post in his private saved_posts subcollection; Charlie cannot read/write Bob's saved_posts
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).collection("saved_posts").doc("post_interact_1").set({
+      postId: "post_interact_1",
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      title: "Yeni Gönderi",
+      description: "Etkileşim testi",
+      coverImageUrl: "data:image/jpeg;base64,AAA",
+      savedAt: now,
+    })
+  );
+  await assertFails(
+    charlieDb.collection("users").doc(BOB_UID).collection("saved_posts").doc("post_interact_1").get()
+  );
+  await assertFails(
+    charlieDb.collection("users").doc(BOB_UID).collection("saved_posts").doc("post_interact_1").delete()
+  );
+
+  // Non-owner Bob CANNOT change allowComments or hideLikeCount
+  await assertFails(
+    bobDb.collection("posts").doc("post_interact_1").update({
+      allowComments: false,
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Owner Alice disables comments and shares on her post
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_interact_1").update({
+      allowComments: false,
+      allowShare: false,
+      updatedAt: pastDate(150),
+    })
+  );
+
+  // Now Charlie CANNOT create a new comment or increment sharesCount/commentsCount
+  await assertFails(
+    charlieDb.collection("posts").doc("post_interact_1").collection("comments").doc("c_charlie_blocked").set({
+      postId: "post_interact_1",
+      authorUid: ALICE_UID,
+      commenterUid: CHARLIE_UID,
+      visibilityPublic: true,
+      commenterUsername: "charlie_dev",
+      text: "Engellenmeli",
+      createdAt: pastDate(100),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("posts").doc("post_interact_1").update({
+      sharesCount: 1,
+    })
+  );
+
+  // Author Alice can delete Bob's comment and decrement commentsCount even when allowComments is false
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_interact_1").collection("comments").doc("c_bob_1").delete()
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_interact_1").update({
+      commentsCount: 0,
+    })
+  );
+});
+
+test("Group members can leave voluntarily, admins can kick members, and non-admins cannot kick", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_kick_leave").set({
+      chatType: "GROUP",
+      createdBy: ALICE_UID,
+      groupName: "Sohbet Grubu",
+      groupDescription: "Test grubu",
+      groupPhotoUrl: "",
+      onlyAdminsCanMessage: false,
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      adminUids: [ALICE_UID],
+      memberSummaries: {
+        [ALICE_UID]: { uid: ALICE_UID, displayName: "Alice" },
+        [BOB_UID]: { uid: BOB_UID, displayName: "Bob" },
+        [CHARLIE_UID]: { uid: CHARLIE_UID, displayName: "Charlie" },
+      },
+      unreadCounts: {
+        [ALICE_UID]: 0,
+        [BOB_UID]: 2,
+        [CHARLIE_UID]: 1,
+      },
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-admin Bob CANNOT kick Charlie
+  await assertFails(
+    bobDb.collection("chats").doc("group_kick_leave").update({
+      memberUids: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Non-admin Bob CANNOT promote himself to admin while leaving or staying
+  await assertFails(
+    bobDb.collection("chats").doc("group_kick_leave").update({
+      memberUids: [ALICE_UID, CHARLIE_UID],
+      adminUids: [ALICE_UID, CHARLIE_UID],
+      updatedAt: pastDate(450),
+    })
+  );
+
+  // Non-admin Bob CAN voluntarily leave the group cleanly
+  await assertSucceeds(
+    bobDb.collection("chats").doc("group_kick_leave").update({
+      memberUids: [ALICE_UID, CHARLIE_UID],
+      adminUids: [ALICE_UID],
+      memberSummaries: {
+        [ALICE_UID]: { uid: ALICE_UID, displayName: "Alice" },
+        [CHARLIE_UID]: { uid: CHARLIE_UID, displayName: "Charlie" },
+      },
+      unreadCounts: {
+        [ALICE_UID]: 0,
+        [CHARLIE_UID]: 1,
+      },
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Bob is no longer a member and cannot read the group anymore
+  await assertFails(bobDb.collection("chats").doc("group_kick_leave").get());
+
+  // Admin Alice CAN kick Charlie? Wait: test both kick and admin transfer on leave.
+  // First add Bob back as admin-action, then Alice kicks Bob, then Alice leaves promoting Charlie.
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_kick_leave").update({
+      memberUids: [ALICE_UID, CHARLIE_UID, BOB_UID],
+      memberSummaries: {
+        [ALICE_UID]: { uid: ALICE_UID, displayName: "Alice" },
+        [CHARLIE_UID]: { uid: CHARLIE_UID, displayName: "Charlie" },
+        [BOB_UID]: { uid: BOB_UID, displayName: "Bob" },
+      },
+      updatedAt: pastDate(350),
+    })
+  );
+
+  // Admin Alice kicks Bob
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_kick_leave").update({
+      memberUids: [ALICE_UID, CHARLIE_UID],
+      memberSummaries: {
+        [ALICE_UID]: { uid: ALICE_UID, displayName: "Alice" },
+        [CHARLIE_UID]: { uid: CHARLIE_UID, displayName: "Charlie" },
+      },
+      updatedAt: pastDate(300),
+    })
+  );
+  await assertFails(bobDb.collection("chats").doc("group_kick_leave").get());
+
+  // Last admin Alice leaves while Charlie remains, auto-promoting Charlie to admin
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_kick_leave").update({
+      memberUids: [CHARLIE_UID],
+      adminUids: [CHARLIE_UID],
+      memberSummaries: {
+        [CHARLIE_UID]: { uid: CHARLIE_UID, displayName: "Charlie" },
+      },
+      unreadCounts: {
+        [CHARLIE_UID]: 1,
+      },
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertSucceeds(charlieDb.collection("chats").doc("group_kick_leave").get());
+  await assertFails(aliceDb.collection("chats").doc("group_kick_leave").get());
+});
+
+test("Chat perUserLastMessageText updates work for regular members and reject invalid types or non-members", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_preview_sync").set({
+      chatType: "GROUP",
+      createdBy: ALICE_UID,
+      groupName: "Önizleme Testi",
+      onlyAdminsCanMessage: false,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      lastMessageText: "Selam",
+      perUserLastMessageText: {},
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Regular member Bob can update perUserLastMessageText after deleteForMe
+  await assertSucceeds(
+    bobDb.collection("chats").doc("group_preview_sync").update({
+      lastMessageText: "Selam",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: pastDate(500),
+      perUserLastMessageText: { [BOB_UID]: "" },
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Non-map perUserLastMessageText is rejected
+  await assertFails(
+    bobDb.collection("chats").doc("group_preview_sync").update({
+      perUserLastMessageText: "invalid_string",
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Non-member Charlie cannot update chat previews
+  await assertFails(
+    charlieDb.collection("chats").doc("group_preview_sync").update({
+      perUserLastMessageText: { [CHARLIE_UID]: "" },
+      updatedAt: pastDate(200),
+    })
+  );
+});
+
+test("Channel admins can edit channel messages with edited=true while non-admins cannot", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_edit_1").set({
+      name: "Duyurular",
+      description: "Kanal",
+      photoUrl: "",
+      ownerUid: ALICE_UID,
+      adminUids: [ALICE_UID],
+      showInSuggestions: false,
+      senderDisplayMode: "ADMIN_NAME",
+      customSenderName: "",
+      subscribersCount: 1,
+      lastMessageText: "İlk duyuru",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_edit_1").collection("messages").doc("cm_1").set({
+      channelId: "ch_edit_1",
+      senderUid: ALICE_UID,
+      senderDisplayLabel: "Alice",
+      text: "İlk duyuru",
+      mediaUrl: "",
+      reactionCounts: {},
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin Alice can edit text and set edited=true
+  await assertSucceeds(
+    aliceDb.collection("channels").doc("ch_edit_1").collection("messages").doc("cm_1").update({
+      text: "Güncellenmiş duyuru",
+      edited: true,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Non-admin Bob cannot edit message text
+  await assertFails(
+    bobDb.collection("channels").doc("ch_edit_1").collection("messages").doc("cm_1").update({
+      text: "Yetkisiz düzenleme",
+      edited: true,
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Invalid non-boolean edited is rejected
+  await assertFails(
+    aliceDb.collection("channels").doc("ch_edit_1").collection("messages").doc("cm_1").update({
+      text: "Hatalı alan",
+      edited: "yes",
+      updatedAt: pastDate(200),
+    })
+  );
+});
+
+test("Account closure clears username, email, and follows with 30-day window and allows reactivation with a new username", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(5000);
+  const thirtyDaysLater = futureDate(30 * 24 * 60 * 60 * 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice_old").set({
+      uid: ALICE_UID,
+      username: "alice_old",
+      email: "alice@imachat.app",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice_old",
+      email: "alice@imachat.app",
+      displayName: "Alice",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 1,
+      followingCount: 1,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice_old",
+      usernameLower: "alice_old",
+      displayName: "Alice",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 1,
+      followingCount: 1,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("public_profiles").doc(BOB_UID).set({
+      uid: BOB_UID,
+      username: "bob_dev",
+      usernameLower: "bob_dev",
+      displayName: "Bob",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 1,
+      followingCount: 1,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("follows").doc(`${ALICE_UID}_${BOB_UID}`).set({
+      followerUid: ALICE_UID,
+      targetUid: BOB_UID,
+      followerUsername: "alice_old",
+      targetUsername: "bob_dev",
+      targetPrivate: false,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("follows").doc(`${BOB_UID}_${ALICE_UID}`).set({
+      followerUid: BOB_UID,
+      targetUid: ALICE_UID,
+      followerUsername: "bob_dev",
+      targetUsername: "alice_old",
+      targetPrivate: false,
+      createdAt: now,
+    })
+  );
+
+  // Active (non-frozen) user CANNOT clear username or email
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "",
+      email: "",
+      accountFrozen: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Closing account: delete username doc, delete both follow edges, update Bob's counters, and set accountFrozen=true with 30d window
+  await assertSucceeds(aliceDb.collection("usernames").doc("alice_old").delete());
+  await assertSucceeds(aliceDb.collection("follows").doc(`${ALICE_UID}_${BOB_UID}`).delete());
+  await assertSucceeds(aliceDb.collection("follows").doc(`${BOB_UID}_${ALICE_UID}`).delete());
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(BOB_UID).update({
+      followersCount: 0,
+      followingCount: 0,
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "",
+      email: "",
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: true,
+      onlineNow: false,
+      closedAt: pastDate(900),
+      scheduledDeletionAt: thirtyDaysLater,
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      username: "",
+      usernameLower: "",
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: true,
+      onlineNow: false,
+      closedAt: pastDate(900),
+      scheduledDeletionAt: thirtyDaysLater,
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Closed account can be reactivated within 30 days by reserving a new username and clearing closure timestamps
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice_new").set({
+      uid: ALICE_UID,
+      username: "alice_new",
+      email: "alice@imachat.app",
+      createdAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "alice_new",
+      email: "alice@imachat.app",
+      accountFrozen: false,
+      onlineNow: true,
+      closedAt: null,
+      scheduledDeletionAt: null,
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      username: "alice_new",
+      usernameLower: "alice_new",
+      accountFrozen: false,
+      onlineNow: true,
+      closedAt: null,
+      scheduledDeletionAt: null,
+      updatedAt: pastDate(400),
+    })
+  );
+});
 
