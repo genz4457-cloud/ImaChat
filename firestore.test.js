@@ -2786,3 +2786,336 @@ test("Account closure clears username, email, and follows with 30-day window and
   );
 });
 
+test("Profile posts allow POST_SHARE recording when allowShare is true and deny non-owner edits", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_share_ok").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      title: "Paylaşılabilir Gönderi",
+      description: "Sohbetlerde paylaşılabilir",
+      imageUrls: ["data:image/jpeg;base64,AAA"],
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      allowShare: true,
+      likesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob can increment sharesCount on a public post with allowShare = true
+  await assertSucceeds(
+    bobDb.collection("posts").doc("post_share_ok").update({
+      sharesCount: 1,
+    })
+  );
+
+  // DM POST_SHARE message succeeds
+  await assertSucceeds(
+    bobDb.collection("chats").doc(`dm_${ALICE_UID}_${BOB_UID}`).set({
+      chatType: "DIRECT",
+      createdBy: BOB_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      inviteCode: "",
+      leftMemberUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc(`dm_${ALICE_UID}_${BOB_UID}`).collection("messages").doc("msg_post_share").set({
+      chatId: `dm_${ALICE_UID}_${BOB_UID}`,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Buna bak!",
+      messageType: "POST_SHARE",
+      sharedPostId: "post_share_ok",
+      sharedPostAuthorUid: ALICE_UID,
+      sharedPostAuthorName: "Alice",
+      sharedPostAuthorUsername: "alice_dev",
+      sharedPostTitle: "Paylaşılabilir Gönderi",
+      sharedPostDescription: "Sohbetlerde paylaşılabilir",
+      sharedPostImageUrl: "data:image/jpeg;base64,AAA",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Non-owner Bob cannot disable allowShare on Alice's post
+  await assertFails(
+    bobDb.collection("posts").doc("post_share_ok").update({
+      allowShare: false,
+      updatedAt: pastDate(200),
+    })
+  );
+});
+
+test("Group invite links: admin creation/revocation, blocked list query, valid self-join, and invalid join rejections", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_inv_1").set({
+      chatType: "GROUP",
+      createdBy: ALICE_UID,
+      groupName: "Davet Grubu",
+      groupDescription: "Bağlantı ile katılın",
+      groupPhotoUrl: "",
+      inviteCode: "AbC23456XyZ9",
+      onlyAdminsCanMessage: false,
+      memberUids: [ALICE_UID, BOB_UID],
+      leftMemberUids: [],
+      adminUids: [ALICE_UID],
+      memberSummaries: {
+        [ALICE_UID]: { uid: ALICE_UID, displayName: "Alice" },
+        [BOB_UID]: { uid: BOB_UID, displayName: "Bob" },
+      },
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-admin Bob CANNOT create group_invites doc
+  await assertFails(
+    bobDb.collection("group_invites").doc("AbC23456XyZ9").set({
+      inviteCode: "AbC23456XyZ9",
+      chatId: "group_inv_1",
+      groupName: "Davet Grubu",
+      groupDescription: "Bağlantı ile katılın",
+      groupPhotoUrl: "",
+      createdBy: BOB_UID,
+      memberCount: 2,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin Alice CAN create group_invites doc
+  await assertSucceeds(
+    aliceDb.collection("group_invites").doc("AbC23456XyZ9").set({
+      inviteCode: "AbC23456XyZ9",
+      chatId: "group_inv_1",
+      groupName: "Davet Grubu",
+      groupDescription: "Bağlantı ile katılın",
+      groupPhotoUrl: "",
+      createdBy: ALICE_UID,
+      memberCount: 2,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Collection listing is forbidden, exact doc get succeeds for signed-in Charlie
+  await assertFails(charlieDb.collection("group_invites").get());
+  await assertSucceeds(charlieDb.collection("group_invites").doc("AbC23456XyZ9").get());
+
+  // Charlie CANNOT self-promote to admin when joining via invite
+  await assertFails(
+    charlieDb.collection("chats").doc("group_inv_1").update({
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      adminUids: [ALICE_UID, CHARLIE_UID],
+      memberSummaries: {
+        [ALICE_UID]: { uid: ALICE_UID, displayName: "Alice" },
+        [BOB_UID]: { uid: BOB_UID, displayName: "Bob" },
+        [CHARLIE_UID]: { uid: CHARLIE_UID, displayName: "Charlie" },
+      },
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0, [CHARLIE_UID]: 0 },
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Valid self-join by Charlie succeeds
+  await assertSucceeds(
+    charlieDb.collection("chats").doc("group_inv_1").update({
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      adminUids: [ALICE_UID],
+      memberSummaries: {
+        [ALICE_UID]: { uid: ALICE_UID, displayName: "Alice" },
+        [BOB_UID]: { uid: BOB_UID, displayName: "Bob" },
+        [CHARLIE_UID]: { uid: CHARLIE_UID, displayName: "Charlie" },
+      },
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0, [CHARLIE_UID]: 0 },
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("group_invites").doc("AbC23456XyZ9").update({
+      memberCount: 3,
+      updatedAt: pastDate(1400),
+    })
+  );
+
+  // Admin Alice revokes invite; joining after revocation fails
+  await assertSucceeds(aliceDb.collection("group_invites").doc("AbC23456XyZ9").delete());
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_inv_1").update({
+      inviteCode: "",
+      memberUids: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc("group_inv_1").update({
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("Two-option group leave: Option 1 keeps read-only history without send/react; Option 2 deletes messages for user and leaves", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_leave_modes").set({
+      chatType: "GROUP",
+      createdBy: ALICE_UID,
+      groupName: "Ayrılma Modu Grubu",
+      onlyAdminsCanMessage: false,
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      leftMemberUids: [],
+      adminUids: [ALICE_UID],
+      memberSummaries: {
+        [ALICE_UID]: { uid: ALICE_UID, displayName: "Alice" },
+        [BOB_UID]: { uid: BOB_UID, displayName: "Bob" },
+        [CHARLIE_UID]: { uid: CHARLIE_UID, displayName: "Charlie" },
+      },
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 1, [CHARLIE_UID]: 0 },
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_leave_modes").collection("messages").doc("msg_old").set({
+      chatId: "group_leave_modes",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      text: "Eski mesaj",
+      messageType: "TEXT",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Option 1: Bob leaves group only (moves from memberUids -> leftMemberUids)
+  await assertSucceeds(
+    bobDb.collection("chats").doc("group_leave_modes").update({
+      memberUids: [ALICE_UID, CHARLIE_UID],
+      leftMemberUids: [BOB_UID],
+      unreadCounts: { [ALICE_UID]: 0, [CHARLIE_UID]: 0 },
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Bob can still read the group room and query old messages he was part of
+  await assertSucceeds(bobDb.collection("chats").doc("group_leave_modes").get());
+  await assertSucceeds(bobDb.collection("chats").where("leftMemberUids", "array-contains", BOB_UID).get());
+  await assertSucceeds(
+    bobDb.collection("chats").doc("group_leave_modes").collection("messages").doc("msg_old").get()
+  );
+
+  // Bob CANNOT send new messages or add reactions/poll votes after leaving
+  await assertFails(
+    bobDb.collection("chats").doc("group_leave_modes").collection("messages").doc("msg_after_leave").set({
+      chatId: "group_leave_modes",
+      senderId: BOB_UID,
+      senderName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      text: "Yetkisiz mesaj",
+      messageType: "TEXT",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("group_leave_modes").collection("messages").doc("msg_old").update({
+      reactions: { [BOB_UID]: "❤️" },
+      updatedAt: pastDate(1900),
+    })
+  );
+
+  // New message by Alice does NOT include Bob in memberUids, so Bob cannot read it
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("group_leave_modes").collection("messages").doc("msg_new").set({
+      chatId: "group_leave_modes",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, CHARLIE_UID],
+      text: "Bob ayrıldıktan sonraki mesaj",
+      messageType: "TEXT",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: pastDate(1500),
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc("group_leave_modes").collection("messages").doc("msg_new").get()
+  );
+
+  // Option 2: Charlie deletes messages for himself and leaves completely (not in memberUids or leftMemberUids)
+  await assertSucceeds(
+    charlieDb.collection("chats").doc("group_leave_modes").collection("messages").doc("msg_old").update({
+      deletedForUids: [CHARLIE_UID],
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("chats").doc("group_leave_modes").update({
+      memberUids: [ALICE_UID],
+      unreadCounts: { [ALICE_UID]: 0 },
+      updatedAt: pastDate(1100),
+    })
+  );
+  await assertFails(charlieDb.collection("chats").doc("group_leave_modes").get());
+
+  // Bob removes the left group from his list cleanly
+  await assertSucceeds(
+    bobDb.collection("chats").doc("group_leave_modes").update({
+      leftMemberUids: [],
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertFails(bobDb.collection("chats").doc("group_leave_modes").get());
+});
+
+

@@ -157,8 +157,10 @@
         "groupName": { "type": "string" },
         "groupDescription": { "type": "string" },
         "groupPhotoUrl": { "type": "string" },
+        "inviteCode": { "type": "string" },
         "onlyAdminsCanMessage": { "type": "boolean" },
         "memberUids": { "type": "array" },
+        "leftMemberUids": { "type": "array" },
         "adminUids": { "type": "array" },
         "memberSummaries": { "type": "object" },
         "pinnedByUids": { "type": "array" },
@@ -176,6 +178,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["chatType", "createdBy", "memberUids", "adminUids", "pinnedByUids", "archivedByUids", "mutedByUids", "hiddenByUids", "typingUids", "createdAt", "updatedAt"]
+    },
+    "GroupInvite": {
+      "title": "GroupInvite",
+      "description": "Shareable group invite link metadata mapped by inviteCode.",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string" },
+        "chatId": { "type": "string" },
+        "groupName": { "type": "string" },
+        "groupDescription": { "type": "string" },
+        "groupPhotoUrl": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "memberCount": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteCode", "chatId", "groupName", "createdBy", "memberCount", "active", "createdAt", "updatedAt"]
     },
     "ChatMessage": {
       "title": "ChatMessage",
@@ -542,6 +562,10 @@
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/ChatRoom" },
       "description": "1:1 and group chat rooms."
+    },
+    "/group_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/GroupInvite" },
+      "description": "Shareable group invite code metadata allowing link previews and joining."
     },
     "/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },

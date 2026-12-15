@@ -226,7 +226,8 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'chatType', 'createdBy', 'groupName', 'groupDescription', 'groupPhotoUrl',
-               'onlyAdminsCanMessage', 'memberUids', 'adminUids', 'memberSummaries',
+               'inviteCode', 'onlyAdminsCanMessage', 'memberUids', 'leftMemberUids',
+               'adminUids', 'memberSummaries',
                'pinnedByUids', 'archivedByUids', 'mutedByUids', 'hiddenByUids',
                'typingUids', 'unreadCounts', 'lastMessageText', 'perUserLastMessageText',
                'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'createdAt', 'updatedAt'
@@ -236,9 +237,15 @@ service cloud.firestore {
              isValidOptionalString(data, 'groupName', 80) &&
              isValidOptionalString(data, 'groupDescription', 300) &&
              isValidOptionalString(data, 'groupPhotoUrl', 350000) &&
+             isValidOptionalString(data, 'inviteCode', 32) &&
              (!('onlyAdminsCanMessage' in data) || data.onlyAdminsCanMessage == null || data.onlyAdminsCanMessage is bool) &&
-             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
+             data.memberUids is list && data.memberUids.size() <= 50 &&
+             (
+               data.memberUids.size() >= 1 ||
+               (data.chatType == 'GROUP' && 'leftMemberUids' in data && data.leftMemberUids is list && data.leftMemberUids.size() >= 1)
+             ) &&
              (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
+             (!('leftMemberUids' in data) || data.leftMemberUids == null || (data.leftMemberUids is list && data.leftMemberUids.size() <= 50 && (data.leftMemberUids.size() == 0 || data.leftMemberUids[0] is string))) &&
              data.adminUids is list && data.adminUids.size() <= 50 &&
              (data.adminUids.size() == 0 || data.adminUids[0] is string) &&
              (!('memberSummaries' in data) || data.memberSummaries is map) &&
@@ -253,6 +260,29 @@ service cloud.firestore {
              isValidOptionalString(data, 'lastMessageType', 24) &&
              isValidOptionalString(data, 'lastMessageSenderId', 128) &&
              (!('lastMessageAt' in data) || data.lastMessageAt == null || isValidTimestamp(data.lastMessageAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGroupInvite(data) {
+      return data.keys().hasAll([
+               'inviteCode', 'chatId', 'groupName', 'createdBy',
+               'memberCount', 'active', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'inviteCode', 'chatId', 'groupName', 'groupDescription',
+               'groupPhotoUrl', 'createdBy', 'memberCount', 'active',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidId(data.inviteCode) &&
+             data.inviteCode.size() >= 8 && data.inviteCode.size() <= 32 &&
+             isValidId(data.chatId) &&
+             data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 80 &&
+             isValidOptionalString(data, 'groupDescription', 300) &&
+             isValidOptionalString(data, 'groupPhotoUrl', 350000) &&
+             isValidId(data.createdBy) &&
+             data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 50 &&
+             data.active is bool &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -852,9 +882,47 @@ service cloud.firestore {
                        (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
     }
 
+    match /group_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode) && inviteCode.size() >= 8 && inviteCode.size() <= 32;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidGroupInvite(incoming()) &&
+                       incoming().inviteCode == inviteCode &&
+                       incoming().createdBy == request.auth.uid &&
+                       exists(/databases/$(database)/documents/chats/$(incoming().chatId)) &&
+                       get(/databases/$(database)/documents/chats/$(incoming().chatId)).data.chatType == 'GROUP' &&
+                       request.auth.uid in get(/databases/$(database)/documents/chats/$(incoming().chatId)).data.adminUids;
+      allow update: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidGroupInvite(incoming()) &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().chatId == existing().chatId &&
+                       incoming().createdAt == existing().createdAt &&
+                       exists(/databases/$(database)/documents/chats/$(existing().chatId)) &&
+                       get(/databases/$(database)/documents/chats/$(existing().chatId)).data.chatType == 'GROUP' &&
+                       request.auth.uid in get(/databases/$(database)/documents/chats/$(existing().chatId)).data.adminUids;
+      allow delete: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       exists(/databases/$(database)/documents/chats/$(existing().chatId)) &&
+                       get(/databases/$(database)/documents/chats/$(existing().chatId)).data.chatType == 'GROUP' &&
+                       request.auth.uid in get(/databases/$(database)/documents/chats/$(existing().chatId)).data.adminUids;
+    }
+
     match /chats/{chatId} {
-      allow get: if isSignedIn() && isValidId(chatId) && (resource == null || request.auth.uid in existing().memberUids);
-      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() &&
+                    isValidId(chatId) &&
+                    (
+                      resource == null ||
+                      request.auth.uid in existing().memberUids ||
+                      ('leftMemberUids' in existing() &&
+                       existing().leftMemberUids is list &&
+                       request.auth.uid in existing().leftMemberUids)
+                    );
+      allow list: if isSignedIn() &&
+                     request.auth.uid in existing().get('memberUids', []);
+      allow list: if isSignedIn() &&
+                     request.auth.uid in existing().get('leftMemberUids', []);
       allow create: if isSignedIn() &&
                        isValidId(chatId) &&
                        isValidChat(incoming()) &&
@@ -863,16 +931,17 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(chatId) &&
                        isValidChat(incoming()) &&
-                       request.auth.uid in existing().memberUids &&
                        incoming().createdBy == existing().createdBy &&
                        incoming().chatType == existing().chatType &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         (request.auth.uid in existing().adminUids &&
+                         (request.auth.uid in existing().memberUids &&
+                          request.auth.uid in existing().adminUids &&
                           (existing().chatType != 'GROUP' || incoming().adminUids.size() >= 1) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'groupName', 'groupDescription', 'groupPhotoUrl', 'onlyAdminsCanMessage',
-                            'memberUids', 'adminUids', 'memberSummaries', 'lastMessageText',
+                            'groupName', 'groupDescription', 'groupPhotoUrl', 'inviteCode',
+                            'onlyAdminsCanMessage', 'memberUids', 'leftMemberUids',
+                            'adminUids', 'memberSummaries', 'lastMessageText',
                             'perUserLastMessageText', 'lastMessageType', 'lastMessageSenderId',
                             'lastMessageAt', 'unreadCounts',
                             'pinnedByUids', 'archivedByUids', 'mutedByUids', 'hiddenByUids',
@@ -884,22 +953,68 @@ service cloud.firestore {
                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
                           existing().memberUids.hasAll(incoming().memberUids) &&
                           !(request.auth.uid in incoming().adminUids) &&
-                          incoming().adminUids.size() >= 1 &&
+                          (incoming().memberUids.size() == 0 || incoming().adminUids.size() >= 1) &&
                           existing().memberUids.hasAll(incoming().adminUids) &&
                           (request.auth.uid in existing().adminUids || incoming().adminUids == existing().adminUids) &&
                           (!('memberSummaries' in existing()) || incoming().memberSummaries.diff(existing().memberSummaries).affectedKeys().hasOnly([request.auth.uid])) &&
+                          (
+                            (request.auth.uid in incoming().get('leftMemberUids', []) &&
+                             incoming().get('leftMemberUids', []).hasAll(existing().get('leftMemberUids', [])) &&
+                             incoming().get('leftMemberUids', []).size() <= existing().get('leftMemberUids', []).size() + 1) ||
+                            (!(request.auth.uid in incoming().get('leftMemberUids', [])) &&
+                             existing().get('leftMemberUids', []).hasAll(incoming().get('leftMemberUids', [])))
+                          ) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'memberUids', 'adminUids', 'memberSummaries', 'unreadCounts',
+                            'memberUids', 'leftMemberUids', 'adminUids', 'memberSummaries', 'unreadCounts',
                             'pinnedByUids', 'archivedByUids', 'mutedByUids', 'hiddenByUids',
                             'typingUids', 'updatedAt'
                           ])) ||
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'lastMessageText', 'perUserLastMessageText', 'lastMessageType',
-                           'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'pinnedByUids',
-                           'archivedByUids', 'mutedByUids', 'hiddenByUids', 'typingUids', 'updatedAt'
-                         ])
+                         (request.auth.uid in existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'lastMessageText', 'perUserLastMessageText', 'lastMessageType',
+                            'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'pinnedByUids',
+                            'archivedByUids', 'mutedByUids', 'hiddenByUids', 'typingUids', 'updatedAt'
+                          ])) ||
+                         (existing().chatType == 'GROUP' &&
+                          !(request.auth.uid in existing().memberUids) &&
+                          request.auth.uid in existing().get('leftMemberUids', []) &&
+                          !(request.auth.uid in incoming().get('memberUids', [])) &&
+                          existing().get('leftMemberUids', []).hasAll(incoming().get('leftMemberUids', [])) &&
+                          (!('memberSummaries' in existing()) || incoming().memberSummaries.diff(existing().memberSummaries).affectedKeys().hasOnly([request.auth.uid])) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'leftMemberUids', 'memberSummaries', 'unreadCounts',
+                            'pinnedByUids', 'archivedByUids', 'mutedByUids', 'hiddenByUids', 'updatedAt'
+                          ])) ||
+                         (existing().chatType == 'GROUP' &&
+                          !(request.auth.uid in existing().memberUids) &&
+                          'inviteCode' in existing() &&
+                          existing().inviteCode is string &&
+                          existing().inviteCode.size() >= 8 &&
+                          exists(/databases/$(database)/documents/group_invites/$(existing().inviteCode)) &&
+                          get(/databases/$(database)/documents/group_invites/$(existing().inviteCode)).data.active == true &&
+                          get(/databases/$(database)/documents/group_invites/$(existing().inviteCode)).data.chatId == chatId &&
+                          request.auth.uid in incoming().memberUids &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          !(request.auth.uid in incoming().get('leftMemberUids', [])) &&
+                          existing().get('leftMemberUids', []).hasAll(incoming().get('leftMemberUids', [])) &&
+                          (incoming().adminUids == existing().adminUids ||
+                           (existing().adminUids.size() == 0 && incoming().adminUids == [request.auth.uid])) &&
+                          (!('memberSummaries' in existing()) || incoming().memberSummaries.diff(existing().memberSummaries).affectedKeys().hasOnly([request.auth.uid])) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'memberUids', 'leftMemberUids', 'adminUids', 'memberSummaries',
+                            'unreadCounts', 'hiddenByUids', 'updatedAt'
+                          ]))
                        );
-      allow delete: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().memberUids;
+      allow delete: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       (
+                         request.auth.uid in existing().memberUids ||
+                         (existing().chatType == 'GROUP' &&
+                          request.auth.uid in existing().get('leftMemberUids', []) &&
+                          existing().memberUids.size() == 0 &&
+                          existing().get('leftMemberUids', []).size() <= 1)
+                       );
 
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().memberUids;
@@ -930,18 +1045,25 @@ service cloud.firestore {
                          request.resource.data.edited is bool &&
                          request.resource.data.deletedForEveryone is bool &&
                          (
-                           (resource.data.senderId == request.auth.uid &&
-                            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                              'text', 'edited', 'deletedForEveryone', 'reactions',
-                              'deliveredToUids', 'deliveredAtBy', 'readByUids', 'readAtBy',
-                              'starredByUids', 'deletedForUids', 'pollVotes',
-                              'locationLat', 'locationLng', 'locationTitle', 'locationAddress',
-                              'locationActive', 'updatedAt'
-                            ])) ||
+                           (exists(/databases/$(database)/documents/chats/$(chatId)) &&
+                            request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.memberUids &&
+                            (
+                              (resource.data.senderId == request.auth.uid &&
+                               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                 'text', 'edited', 'deletedForEveryone', 'reactions',
+                                 'deliveredToUids', 'deliveredAtBy', 'readByUids', 'readAtBy',
+                                 'starredByUids', 'deletedForUids', 'pollVotes',
+                                 'locationLat', 'locationLng', 'locationTitle', 'locationAddress',
+                                 'locationActive', 'updatedAt'
+                               ])) ||
+                              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                                'reactions', 'deliveredToUids', 'deliveredAtBy',
+                                'readByUids', 'readAtBy', 'starredByUids', 'deletedForUids',
+                                'pollVotes', 'updatedAt'
+                              ])
+                            )) ||
                            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                             'reactions', 'deliveredToUids', 'deliveredAtBy',
-                             'readByUids', 'readAtBy', 'starredByUids', 'deletedForUids',
-                             'pollVotes', 'updatedAt'
+                             'starredByUids', 'deletedForUids', 'updatedAt'
                            ])
                          );
         allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && existing().senderId == request.auth.uid;
