@@ -31,12 +31,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -89,7 +89,9 @@ import com.example.core.util.DateFormatUtils
 import com.example.core.util.LocationHelper
 import com.example.core.util.LocationSearchResult
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.components.UserAvatar
+import com.example.ui.components.imeAwareModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
@@ -190,7 +192,11 @@ fun LocationPickerSheet(
         isSearching = false
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = imeAwareModalSheetProperties()
+    ) {
+        ImeDismissOnBackEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -775,7 +781,7 @@ fun LocationMessageCard(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Icon(
-                                imageVector = Icons.Rounded.OpenInNew,
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                 contentDescription = strings.openInMaps,
                                 tint = Color.White,
                                 modifier = Modifier.size(12.dp)
@@ -905,6 +911,7 @@ fun StarredMessagesSheet(
                             msg.messageType == MessageType.GIF.name -> "🎞️ GIF"
                             msg.messageType == MessageType.STATUS_SHARE.name -> "📖 Paylaşılan durum"
                             msg.messageType == MessageType.STATUS_REPLY.name -> "💬 Durum yanıtı"
+                            msg.messageType == MessageType.POST_SHARE.name -> "🖼️ Paylaşılan gönderi"
                             else -> ""
                         }
                         Surface(

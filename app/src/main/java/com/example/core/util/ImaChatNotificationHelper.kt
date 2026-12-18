@@ -7,7 +7,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Shader
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -16,8 +22,12 @@ import com.example.MainActivity
 import com.example.R
 import com.example.core.model.ChatRoom
 import com.example.core.model.ChatType
+import com.example.core.model.NotificationItem
+import com.example.core.model.NotificationType
 import com.example.core.model.PublicProfile
 import com.example.core.model.SystemNotificationBroadcast
+import com.example.core.model.UserSettings
+import com.example.core.model.effectiveLastMessageText
 
 data class IncomingChatNotificationCandidate(
     val chatId: String,
@@ -25,8 +35,16 @@ data class IncomingChatNotificationCandidate(
     val body: String
 )
 
+data class IncomingUserNotificationCandidate(
+    val notificationId: String,
+    val title: String,
+    val body: String
+)
+
 object ImaChatNotificationHelper {
     const val EXTRA_OPEN_CHAT_ID = "open_chat_id"
+    const val EXTRA_OPEN_NOTIFICATIONS = "open_notifications"
+    const val SYNC_NOTIFICATION_ID = 41001
 
     private const val CHANNEL_ID = "imachat_system_announcements"
     private const val CHANNEL_NAME = "İmaChat Resmi Duyuruları"
@@ -34,11 +52,18 @@ object ImaChatNotificationHelper {
     private const val CHAT_CHANNEL_ID = "imachat_chat_messages"
     private const val CHAT_CHANNEL_NAME = "Sohbet Mesajları"
     private const val CHAT_CHANNEL_DESC = "Gelen bireysel ve grup mesaj bildirimleri"
+    private const val USER_NOTIF_CHANNEL_ID = "imachat_activity_notifications"
+    private const val USER_NOTIF_CHANNEL_NAME = "Etkileşim ve Takip Bildirimleri"
+    private const val USER_NOTIF_CHANNEL_DESC = "Takip istekleri, beğeniler, yorumlar ve durum etkileşimleri"
     private const val UPDATE_CHANNEL_ID = "imachat_app_updates"
     private const val UPDATE_CHANNEL_NAME = "Uygulama Güncellemeleri"
     private const val UPDATE_CHANNEL_DESC = "İmaChat yeni sürüm ve güncelleme bildirimleri"
+    private const val SYNC_CHANNEL_ID = "imachat_background_sync"
+    private const val SYNC_CHANNEL_NAME = "Anlık Mesaj Bağlantısı"
+    private const val SYNC_CHANNEL_DESC = "Uygulama kapalıyken anlık bildirim alımı"
     private const val PREFS_NAME = "imachat_system_notif_prefs"
     private const val CHAT_PREFS_NAME = "imachat_chat_notif_prefs"
+    private const val USER_NOTIF_PREFS_NAME = "imachat_user_notif_prefs"
     private const val KEY_DELIVERED_IDS = "delivered_ids"
     private const val KEY_DELIVERED_LOG = "delivered_log"
     private const val KEY_INSTALL_ANCHOR_MS = "device_install_anchor_ms"
@@ -71,6 +96,7 @@ object ImaChatNotificationHelper {
                 ).apply {
                     description = CHANNEL_DESC
                     enableVibration(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -82,8 +108,21 @@ object ImaChatNotificationHelper {
                 ).apply {
                     description = CHAT_CHANNEL_DESC
                     enableVibration(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
                 }
                 manager.createNotificationChannel(chatChannel)
+            }
+            if (manager.getNotificationChannel(USER_NOTIF_CHANNEL_ID) == null) {
+                val activityChannel = NotificationChannel(
+                    USER_NOTIF_CHANNEL_ID,
+                    USER_NOTIF_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = USER_NOTIF_CHANNEL_DESC
+                    enableVibration(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+                manager.createNotificationChannel(activityChannel)
             }
             if (manager.getNotificationChannel(UPDATE_CHANNEL_ID) == null) {
                 val updateChannel = NotificationChannel(
@@ -95,7 +134,52 @@ object ImaChatNotificationHelper {
                 }
                 manager.createNotificationChannel(updateChannel)
             }
+            if (manager.getNotificationChannel(SYNC_CHANNEL_ID) == null) {
+                val syncChannel = NotificationChannel(
+                    SYNC_CHANNEL_ID,
+                    SYNC_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_MIN
+                ).apply {
+                    description = SYNC_CHANNEL_DESC
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                manager.createNotificationChannel(syncChannel)
+            }
         }
+    }
+
+    fun buildBackgroundSyncNotification(
+        context: Context,
+        accountLabel: String? = null
+    ): android.app.Notification {
+        ensureChannel(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            SYNC_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val subtitle = if (!accountLabel.isNullOrBlank()) {
+            "@$accountLabel için anlık mesajlar ve bildirimler dinleniyor"
+        } else {
+            "Anlık mesajlar ve bildirimler arka planda dinleniyor"
+        }
+        return NotificationCompat.Builder(context, SYNC_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_imachat)
+            .setContentTitle("İmaChat Anlık Bildirim Aktif")
+            .setContentText(subtitle)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setSilent(true)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setContentIntent(pendingIntent)
+            .build()
     }
 
     fun showAppUpdateNotification(
@@ -158,7 +242,7 @@ object ImaChatNotificationHelper {
             val lastMsgMs = room.lastMessageAt?.toDate()?.time ?: room.updatedAt?.toDate()?.time ?: 0L
             val unreadCount = room.unreadCounts[currentUid] ?: 0L
             val senderId = room.lastMessageSenderId
-            val messageText = room.lastMessageText.trim()
+            val messageText = room.effectiveLastMessageText(currentUid).trim()
             val fingerprint = "$lastMsgMs|$senderId|$messageText|$unreadCount"
 
             val fpKey = "fp_${currentUid}_$chatId"
@@ -222,7 +306,7 @@ object ImaChatNotificationHelper {
         }
 
         if (prefsDirty) {
-            editor.commit()
+            editor.apply()
         }
     }
 
@@ -245,7 +329,7 @@ object ImaChatNotificationHelper {
         val lastMsgMs = room.lastMessageAt?.toDate()?.time ?: room.updatedAt?.toDate()?.time ?: 0L
         val unreadCount = room.unreadCounts[currentUid] ?: 0L
         val senderId = room.lastMessageSenderId
-        val messageText = room.lastMessageText.trim()
+        val messageText = room.effectiveLastMessageText(currentUid).trim()
         val fingerprint = "$lastMsgMs|$senderId|$messageText|$unreadCount"
         if (prevFingerprint == fingerprint) return null
 
@@ -296,6 +380,155 @@ object ImaChatNotificationHelper {
     }
 
     @Synchronized
+    fun dispatchIncomingUserNotifications(
+        context: Context,
+        currentUid: String,
+        items: List<NotificationItem>,
+        blockedUids: Set<String>,
+        settings: UserSettings,
+        isViewingNotifications: Boolean,
+        isAppInForeground: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+        onNotificationDispatched: ((IncomingUserNotificationCandidate) -> Unit)? = null
+    ) {
+        if (currentUid.isBlank() || items.isEmpty()) return
+        ensureChannel(context)
+        val prefs = context.getSharedPreferences(USER_NOTIF_PREFS_NAME, Context.MODE_PRIVATE)
+        val anchorKey = "anchor_$currentUid"
+        val deliveredKey = "delivered_$currentUid"
+        val anchorMs = if (prefs.contains(anchorKey)) {
+            prefs.getLong(anchorKey, nowMs - INITIAL_SYNC_GRACE_MS)
+        } else {
+            val initialAnchor = nowMs - INITIAL_SYNC_GRACE_MS
+            prefs.edit().putLong(anchorKey, initialAnchor).apply()
+            initialAnchor
+        }
+
+        val deliveredMap = loadDeliveredEntriesFromString(prefs.getString(deliveredKey, null))
+        val canPost = hasNotificationPermission(context)
+        var changed = false
+
+        items
+            .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+            .forEach { item ->
+                val id = item.id
+                if (id.isBlank() || id in deliveredMap) return@forEach
+
+                val createdMs = item.createdAt?.toDate()?.time ?: return@forEach
+                if (createdMs < anchorMs || item.read) {
+                    deliveredMap[id] = createdMs
+                    changed = true
+                    return@forEach
+                }
+
+                val candidate = evaluateIncomingUserNotification(
+                    currentUid = currentUid,
+                    item = item,
+                    blockedUids = blockedUids,
+                    settings = settings,
+                    isViewingNotifications = isViewingNotifications,
+                    isAppInForeground = isAppInForeground,
+                    alreadyDelivered = false
+                )
+
+                if (candidate == null) {
+                    deliveredMap[id] = createdMs
+                    changed = true
+                    return@forEach
+                }
+
+                if (!canPost && onNotificationDispatched == null) {
+                    if ((nowMs - createdMs) > MAX_AGE_MS) {
+                        deliveredMap[id] = createdMs
+                        changed = true
+                    }
+                    return@forEach
+                }
+
+                val shown = if (onNotificationDispatched != null) {
+                    onNotificationDispatched.invoke(candidate)
+                    true
+                } else {
+                    showSystemNotification(
+                        context = context,
+                        notificationId = ("user_notif_$id").hashCode(),
+                        title = candidate.title,
+                        body = candidate.body,
+                        soundEnabled = settings.soundEnabled,
+                        vibrateEnabled = settings.vibrateEnabled,
+                        channelId = USER_NOTIF_CHANNEL_ID,
+                        extraOpenNotifications = true
+                    )
+                }
+
+                if (shown) {
+                    deliveredMap[id] = createdMs
+                    changed = true
+                }
+            }
+
+        if (changed) {
+            val retained = deliveredMap.entries
+                .sortedBy { it.value }
+                .takeLast(MAX_STORED_ENTRIES)
+                .joinToString("\n") { "${it.value}|${it.key}" }
+            prefs.edit().putString(deliveredKey, retained).apply()
+        }
+    }
+
+    internal fun evaluateIncomingUserNotification(
+        currentUid: String,
+        item: NotificationItem,
+        blockedUids: Set<String>,
+        settings: UserSettings,
+        isViewingNotifications: Boolean,
+        isAppInForeground: Boolean,
+        alreadyDelivered: Boolean = false
+    ): IncomingUserNotificationCandidate? {
+        if (currentUid.isBlank() || item.id.isBlank() || alreadyDelivered || item.read) return null
+        if (item.recipientUid.isNotBlank() && item.recipientUid != currentUid) return null
+        if (item.actorUid.isNotBlank() && (item.actorUid == currentUid || item.actorUid in blockedUids)) return null
+        if (isAppInForeground && isViewingNotifications) return null
+
+        val type = item.type
+        if (type == NotificationType.MESSAGE.name || type == NotificationType.GROUP.name) {
+            return null
+        }
+
+        val allowedBySettings = when (type) {
+            NotificationType.FOLLOW_REQUEST.name -> settings.followRequestNotifications
+            NotificationType.NEW_FOLLOWER.name -> settings.newFollowerNotifications
+            NotificationType.STATUS_LIKE.name,
+            NotificationType.STATUS_COMMENT.name -> settings.statusNotifications && settings.likeCommentNotifications
+            NotificationType.POST_LIKE.name,
+            NotificationType.POST_COMMENT.name -> settings.likeCommentNotifications
+            else -> true
+        }
+        if (!allowedBySettings) return null
+
+        val actorLabel = item.actorDisplayName.trim()
+            .ifBlank { item.actorUsername.trim().takeIf { it.isNotEmpty() }?.let { "@$it" }.orEmpty() }
+            .ifBlank { "İmaChat" }
+        val resolvedTitle = item.title.trim().ifBlank { actorLabel }
+        val resolvedBody = item.body.trim().ifBlank {
+            when (type) {
+                NotificationType.FOLLOW_REQUEST.name -> "$actorLabel seni takip etmek istiyor."
+                NotificationType.NEW_FOLLOWER.name -> "$actorLabel seni takip etmeye başladı."
+                NotificationType.STATUS_LIKE.name -> "$actorLabel durumunu beğendi."
+                NotificationType.STATUS_COMMENT.name -> "$actorLabel durumuna yorum yaptı."
+                NotificationType.POST_LIKE.name -> "$actorLabel gönderini beğendi."
+                NotificationType.POST_COMMENT.name -> "$actorLabel gönderine yorum yaptı."
+                else -> "Yeni bir bildirimin var."
+            }
+        }
+        return IncomingUserNotificationCandidate(
+            notificationId = item.id,
+            title = resolvedTitle,
+            body = resolvedBody
+        )
+    }
+
+    @Synchronized
     fun recordInstallTimeIfNeeded(
         context: Context,
         nowMs: Long = System.currentTimeMillis()
@@ -313,7 +546,7 @@ object ImaChatNotificationHelper {
             else -> nowMs
         }
 
-        prefs.edit().putLong(KEY_INSTALL_ANCHOR_MS, anchorMs).commit()
+        prefs.edit().putLong(KEY_INSTALL_ANCHOR_MS, anchorMs).apply()
         return anchorMs
     }
 
@@ -402,7 +635,7 @@ object ImaChatNotificationHelper {
                 .putString(KEY_DELIVERED_LOG, serialized)
                 .putLong(KEY_EVICTION_CUTOFF_MS, evictionCutoffMs)
                 .remove(KEY_DELIVERED_IDS)
-                .commit()
+                .apply()
         }
     }
 
@@ -414,7 +647,8 @@ object ImaChatNotificationHelper {
         soundEnabled: Boolean = true,
         vibrateEnabled: Boolean = true,
         channelId: String = CHANNEL_ID,
-        extraChatId: String? = null
+        extraChatId: String? = null,
+        extraOpenNotifications: Boolean = false
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
         ensureChannel(context)
@@ -423,6 +657,9 @@ object ImaChatNotificationHelper {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (!extraChatId.isNullOrBlank()) {
                 putExtra(EXTRA_OPEN_CHAT_ID, extraChatId)
+            }
+            if (extraOpenNotifications) {
+                putExtra(EXTRA_OPEN_NOTIFICATIONS, true)
             }
         }
         val pendingIntent = PendingIntent.getActivity(
@@ -433,7 +670,7 @@ object ImaChatNotificationHelper {
         )
 
         val largeIcon = runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.imachat_logo)
+            buildNotificationLogoBitmap(context)
         }.getOrNull()
 
         var defaults = NotificationCompat.DEFAULT_LIGHTS
@@ -447,6 +684,7 @@ object ImaChatNotificationHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setOnlyAlertOnce(false)
             .setDefaults(defaults)
@@ -462,6 +700,33 @@ object ImaChatNotificationHelper {
         } catch (_: SecurityException) {
             false
         }
+    }
+
+    private fun buildNotificationLogoBitmap(context: Context): Bitmap? {
+        val fgBitmap = BitmapFactory.decodeResource(context.resources, R.drawable.ic_launcher_owl_fg)
+            ?: return BitmapFactory.decodeResource(context.resources, R.drawable.imachat_logo)
+        val size = 192
+        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f,
+                0f,
+                0f,
+                size.toFloat(),
+                intArrayOf(0xFF20C9C3.toInt(), 0xFF2878F0.toInt(), 0xFF8664E8.toInt()),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+
+        // Inset inside the circular safe zone so Android's circular notification crop never clips the owl.
+        val inset = (size * 0.14f).toInt()
+        val destRect = Rect(inset, inset, size - inset, size - inset)
+        val fgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(fgBitmap, null, destRect, fgPaint)
+        return output
     }
 
     private fun readPackageFirstInstallTime(context: Context): Long? {
@@ -480,8 +745,18 @@ object ImaChatNotificationHelper {
     }
 
     private fun loadDeliveredEntries(prefs: android.content.SharedPreferences): LinkedHashMap<String, Long> {
+        val result = loadDeliveredEntriesFromString(prefs.getString(KEY_DELIVERED_LOG, null))
+        val legacyIds = prefs.getStringSet(KEY_DELIVERED_IDS, emptySet()).orEmpty()
+        legacyIds.forEach { legacyId ->
+            if (legacyId.isNotBlank() && legacyId !in result) {
+                result[legacyId] = 0L
+            }
+        }
+        return result
+    }
+
+    private fun loadDeliveredEntriesFromString(rawLog: String?): LinkedHashMap<String, Long> {
         val result = LinkedHashMap<String, Long>()
-        val rawLog = prefs.getString(KEY_DELIVERED_LOG, null)
         if (!rawLog.isNullOrBlank()) {
             rawLog.lineSequence().forEach { line ->
                 val sep = line.indexOf('|')
@@ -492,12 +767,6 @@ object ImaChatNotificationHelper {
                         result[id] = ts
                     }
                 }
-            }
-        }
-        val legacyIds = prefs.getStringSet(KEY_DELIVERED_IDS, emptySet()).orEmpty()
-        legacyIds.forEach { legacyId ->
-            if (legacyId.isNotBlank() && legacyId !in result) {
-                result[legacyId] = 0L
             }
         }
         return result

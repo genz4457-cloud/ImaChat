@@ -3,9 +3,9 @@ package com.example.navigation
 import android.Manifest
 import android.app.Application
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.ui.components.ImeAwareBackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -74,14 +74,20 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.firebase.FirestoreProvider
+import com.example.core.notifications.ImaChatForegroundState
+import com.example.core.notifications.ImaChatMessageSyncService
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.AppStrings
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.ChatRoom
+import com.example.core.model.ChatType
 import com.example.core.model.FontScaleOption
+import com.example.core.model.GroupInvite
+import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
 import com.example.core.model.ThemeMode
 import com.example.core.model.UiState
+import com.example.core.model.effectiveLastMessageText
 import com.example.core.model.safeEnum
 import com.example.core.util.ImaChatNotificationHelper
 import com.example.core.util.ThemePreferences
@@ -89,10 +95,18 @@ import com.example.features.admin.AdminControlRepository
 import com.example.features.admin.AdminControlViewModel
 import com.example.features.admin.ImaChatAdminScreen
 import com.example.features.admin.MaintenanceLockScreen
+import com.example.features.auth.AccountClosureLifecycle
+import com.example.features.auth.AccountSwitcherSheet
+import com.example.features.auth.AddAccountDialogSheet
 import com.example.features.auth.AuthRepository
 import com.example.features.auth.AuthScreen
 import com.example.features.auth.AuthViewModel
+import com.example.features.auth.ClosedAccountGateScreen
+import com.example.features.auth.ClosedAccountStatus
+import com.example.features.auth.MultiAccountManager
+import com.example.features.auth.SavedAccountEntry
 import com.example.features.auth.SplashScreen
+import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.features.channels.ChannelDetailScreen
 import com.example.features.channels.ChannelRepository
@@ -102,20 +116,26 @@ import com.example.features.chat.ChatDetailScreen
 import com.example.features.chat.ChatListScreen
 import com.example.features.chat.ChatRepository
 import com.example.features.chat.ChatViewModel
+import com.example.features.chat.GroupInvitePreviewDialog
 import com.example.features.notifications.NotificationsRepository
 import com.example.features.notifications.NotificationsScreen
 import com.example.features.profile.OtherUserProfileScreen
 import com.example.features.profile.ProfileFollowRepository
 import com.example.features.profile.ProfileScreen
 import com.example.features.profile.ProfileViewModel
+import com.example.features.profile.UserNotFoundProfileScreen
+import com.example.features.settings.SavedPostsScreen
 import com.example.features.settings.SettingsCategory
 import com.example.features.settings.SettingsDetailScreen
 import com.example.features.settings.SettingsMainScreen
 import com.example.features.settings.SettingsRepository
 import com.example.features.settings.SettingsViewModel
+import com.example.features.status.StatusAuthorGroup
 import com.example.features.status.StatusRepository
 import com.example.features.status.StatusScreen
 import com.example.features.status.StatusViewModel
+import com.example.features.status.StatusViewerDialog
+import com.example.features.status.buildAuthorStatusGroupForUser
 import com.example.features.update.AppUpdateDialog
 import com.example.features.update.AppUpdateViewModel
 import com.example.ui.theme.PrimaryBlue
@@ -127,6 +147,13 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
+
+private data class StatusViewerSession(
+    val groups: List<StatusAuthorGroup>,
+    val activeAuthorUid: String,
+    val activeStoryIndex: Int,
+    val pausedForProfile: Boolean = false
+)
 
 enum class MainTab(
     val selectedIcon: ImageVector,
@@ -175,17 +202,26 @@ fun ImaChatRoot(
     themePreferences: ThemePreferences,
     currentLanguage: AppLanguage,
     pendingOpenChatId: String? = null,
-    onConsumePendingOpenChatId: () -> Unit = {}
+    onConsumePendingOpenChatId: () -> Unit = {},
+    pendingOpenNotifications: Boolean = false,
+    onConsumePendingOpenNotifications: () -> Unit = {},
+    pendingGroupInviteCode: String? = null,
+    onConsumePendingGroupInviteCode: () -> Unit = {},
+    pendingOpenPostId: String? = null,
+    onConsumePendingOpenPostId: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as Application
     val db = remember(application) { FirestoreProvider.get(application) }
     val auth = remember { Firebase.auth }
+    val multiAccountManager = remember(application) { MultiAccountManager(application) }
+    val savedAccounts by multiAccountManager.accountsFlow.collectAsStateWithLifecycle()
     val currentUser by remember(auth) { auth.authStateFlow() }
         .collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val scope = rememberCoroutineScope()
 
     var showSplash by rememberSaveable { mutableStateOf(true) }
+    var pendingPostSignOutNotice by rememberSaveable { mutableStateOf<String?>(null) }
 
     val appUpdateViewModel: AppUpdateViewModel = viewModel(key = "app_update_vm")
     val updateUiState by appUpdateViewModel.uiState.collectAsStateWithLifecycle()
@@ -197,14 +233,31 @@ fun ImaChatRoot(
         }
     }
 
+    LaunchedEffect(showSplash, currentUser?.uid) {
+        if (currentUser == null) {
+            ImaChatForegroundState.activeChatId = null
+            ImaChatForegroundState.isViewingNotifications = false
+            ImaChatMessageSyncService.stop(context)
+        } else if (!showSplash) {
+            appUpdateViewModel.checkForUpdatesAfterAuth(context = context)
+        }
+    }
+
     DisposableEffect(rootLifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                ImaChatForegroundState.isInForeground = true
                 appUpdateViewModel.onResumeFromSettings(context)
+                if (auth.currentUser != null) {
+                    ImaChatMessageSyncService.startSafely(context)
+                }
+            } else if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                ImaChatForegroundState.isInForeground = false
             }
         }
         rootLifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            ImaChatForegroundState.isInForeground = false
             rootLifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
@@ -219,11 +272,18 @@ fun ImaChatRoot(
         val authViewModel: AuthViewModel = viewModel(
             key = "auth_vm",
             factory = viewModelFactory {
-                initializer { AuthViewModel(AuthRepository(db, auth)) }
+                initializer { AuthViewModel(AuthRepository(db, auth, multiAccountManager), multiAccountManager) }
             }
         )
+        LaunchedEffect(pendingPostSignOutNotice) {
+            pendingPostSignOutNotice?.let { notice ->
+                authViewModel.setInfoMessage(notice)
+                pendingPostSignOutNotice = null
+            }
+        }
         AuthScreen(
             viewModel = authViewModel,
+            savedAccounts = savedAccounts,
             currentLanguage = currentLanguage,
             onSelectLanguage = { lang ->
                 scope.launch { themePreferences.setLanguageCode(lang.code) }
@@ -233,11 +293,22 @@ fun ImaChatRoot(
         key(user.uid) {
             AuthenticatedImaChatShell(
                 uid = user.uid,
+                multiAccountManager = multiAccountManager,
                 themePreferences = themePreferences,
                 currentLanguage = currentLanguage,
                 appUpdateViewModel = appUpdateViewModel,
                 pendingOpenChatId = pendingOpenChatId,
-                onConsumePendingOpenChatId = onConsumePendingOpenChatId
+                onConsumePendingOpenChatId = onConsumePendingOpenChatId,
+                pendingOpenNotifications = pendingOpenNotifications,
+                onConsumePendingOpenNotifications = onConsumePendingOpenNotifications,
+                pendingGroupInviteCode = pendingGroupInviteCode,
+                onConsumePendingGroupInviteCode = onConsumePendingGroupInviteCode,
+                pendingOpenPostId = pendingOpenPostId,
+                onConsumePendingOpenPostId = onConsumePendingOpenPostId,
+                onAccountExpiredDeleted = {
+                    pendingPostSignOutNotice =
+                        "30 günlük yeniden aktifleştirme süresi dolduğu için kapatılan hesabınız kalıcı olarak silindi."
+                }
             )
         }
     }
@@ -256,11 +327,19 @@ fun ImaChatRoot(
 @Composable
 private fun AuthenticatedImaChatShell(
     uid: String,
+    multiAccountManager: MultiAccountManager,
     themePreferences: ThemePreferences,
     currentLanguage: AppLanguage,
     appUpdateViewModel: AppUpdateViewModel,
     pendingOpenChatId: String? = null,
-    onConsumePendingOpenChatId: () -> Unit = {}
+    onConsumePendingOpenChatId: () -> Unit = {},
+    pendingOpenNotifications: Boolean = false,
+    onConsumePendingOpenNotifications: () -> Unit = {},
+    pendingGroupInviteCode: String? = null,
+    onConsumePendingGroupInviteCode: () -> Unit = {},
+    pendingOpenPostId: String? = null,
+    onConsumePendingOpenPostId: () -> Unit = {},
+    onAccountExpiredDeleted: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as Application
@@ -298,7 +377,7 @@ private fun AuthenticatedImaChatShell(
             initializer {
                 SettingsViewModel(
                     settingsRepository = SettingsRepository(db, auth),
-                    authRepository = AuthRepository(db, auth),
+                    authRepository = AuthRepository(db, auth, multiAccountManager),
                     notificationsRepository = NotificationsRepository(db, auth),
                     themePreferences = themePreferences,
                     currentUserId = uid
@@ -310,6 +389,12 @@ private fun AuthenticatedImaChatShell(
         key = "admin_$uid",
         factory = viewModelFactory {
             initializer { AdminControlViewModel(AdminControlRepository(db, auth), uid) }
+        }
+    )
+    val switchAuthViewModel: AuthViewModel = viewModel(
+        key = "switch_auth_$uid",
+        factory = viewModelFactory {
+            initializer { AuthViewModel(AuthRepository(db, auth, multiAccountManager), multiAccountManager) }
         }
     )
 
@@ -329,6 +414,9 @@ private fun AuthenticatedImaChatShell(
     val myModeration by adminViewModel.myModeration.collectAsStateWithLifecycle()
     val myReports by adminViewModel.myReports.collectAsStateWithLifecycle()
     val adminBusy by adminViewModel.isBusy.collectAsStateWithLifecycle()
+    val isDeletingAccount by settingsViewModel.isDeletingAccount.collectAsStateWithLifecycle()
+    val needsDeleteReauth by settingsViewModel.needsDeleteReauth.collectAsStateWithLifecycle()
+    val settingsBusy by settingsViewModel.isBusy.collectAsStateWithLifecycle()
 
     val chatFeedback by chatViewModel.actionFeedback.collectAsStateWithLifecycle()
     val profileFeedback by profileViewModel.feedback.collectAsStateWithLifecycle()
@@ -363,10 +451,13 @@ private fun AuthenticatedImaChatShell(
             channelViewModel.clearFeedback()
         }
     }
-    LaunchedEffect(settingsFeedback) {
-        settingsFeedback?.let {
-            snackbarHostState.showSnackbar(it)
-            settingsViewModel.clearFeedback()
+    LaunchedEffect(settingsFeedback, myAccountState) {
+        val currentAcc = (myAccountState as? UiState.Success)?.data
+        if (currentAcc?.accountFrozen != true) {
+            settingsFeedback?.let {
+                snackbarHostState.showSnackbar(it)
+                settingsViewModel.clearFeedback()
+            }
         }
     }
 
@@ -388,6 +479,7 @@ private fun AuthenticatedImaChatShell(
                 soundEnabled = settings.soundEnabled,
                 vibrateEnabled = settings.vibrateEnabled
             )
+            ImaChatMessageSyncService.startSafely(context)
         }
     }
 
@@ -400,6 +492,7 @@ private fun AuthenticatedImaChatShell(
             notificationPermissionRequested = true
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        ImaChatMessageSyncService.startSafely(context)
     }
 
     LaunchedEffect(systemNotifications, uid, settings.soundEnabled, settings.vibrateEnabled) {
@@ -422,9 +515,16 @@ private fun AuthenticatedImaChatShell(
     var openChannelId by rememberSaveable { mutableStateOf<String?>(null) }
     var showNotifications by rememberSaveable { mutableStateOf(false) }
     var inspectedUserUid by rememberSaveable { mutableStateOf<String?>(null) }
+    var inspectedOwnProfileFromStatus by rememberSaveable { mutableStateOf(false) }
+    var statusViewerSession by remember { mutableStateOf<StatusViewerSession?>(null) }
     var showSettingsMain by rememberSaveable { mutableStateOf(false) }
     var showAdminPanel by rememberSaveable { mutableStateOf(false) }
     var selectedSettingsCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingInviteLookupInput by rememberSaveable { mutableStateOf<String?>(null) }
+    var invitePreview by remember { mutableStateOf<GroupInvite?>(null) }
+    var isLookingUpInvite by remember { mutableStateOf(false) }
+    var inviteLookupError by remember { mutableStateOf<String?>(null) }
+    var isJoiningInvite by remember { mutableStateOf(false) }
 
     val selectedSettingsCategory = selectedSettingsCategoryName?.let { name ->
         SettingsCategory.entries.firstOrNull { it.name == name }
@@ -438,6 +538,56 @@ private fun AuthenticatedImaChatShell(
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     val isAppInForeground = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val chatSessionStartMs = remember(uid) { System.currentTimeMillis() }
+
+    LaunchedEffect(pendingGroupInviteCode) {
+        val code = pendingGroupInviteCode?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        statusViewerSession = null
+        pendingInviteLookupInput = code
+        onConsumePendingGroupInviteCode()
+    }
+
+    LaunchedEffect(pendingOpenPostId) {
+        val postId = pendingOpenPostId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        onConsumePendingOpenPostId()
+        profileViewModel.fetchPostById(postId) { post ->
+            if (post == null || post.authorUid.isBlank()) {
+                profileViewModel.showFeedback("Bu gönderi bulunamadı veya erişim izniniz yok.")
+            } else {
+                statusViewerSession = null
+                openChatId = null
+                openChannelId = null
+                showNotifications = false
+                showSettingsMain = false
+                showAdminPanel = false
+                selectedSettingsCategoryName = null
+                if (post.authorUid == uid) {
+                    inspectedUserUid = null
+                    currentTab = MainTab.PROFILE
+                } else {
+                    inspectedUserUid = post.authorUid
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(pendingInviteLookupInput) {
+        val input = pendingInviteLookupInput?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        isLookingUpInvite = true
+        invitePreview = null
+        inviteLookupError = null
+        isJoiningInvite = false
+        chatViewModel.lookupGroupInvite(
+            rawInput = input,
+            onFound = { invite ->
+                invitePreview = invite
+                isLookingUpInvite = false
+            },
+            onError = { err ->
+                inviteLookupError = err
+                isLookingUpInvite = false
+            }
+        )
+    }
 
     LaunchedEffect(pendingOpenChatId) {
         val targetChatId = pendingOpenChatId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
@@ -453,14 +603,31 @@ private fun AuthenticatedImaChatShell(
         onConsumePendingOpenChatId()
     }
 
-    LaunchedEffect(openChatId, isAppInForeground) {
+    LaunchedEffect(pendingOpenNotifications) {
+        if (!pendingOpenNotifications) return@LaunchedEffect
+        openChatId = null
+        openChannelId = null
+        inspectedUserUid = null
+        inspectedOwnProfileFromStatus = false
+        showSettingsMain = false
+        showAdminPanel = false
+        selectedSettingsCategoryName = null
+        showNotifications = true
+        onConsumePendingOpenNotifications()
+    }
+
+    LaunchedEffect(openChatId, showNotifications, isAppInForeground) {
         val activeChat = openChatId
+        ImaChatForegroundState.isInForeground = isAppInForeground
+        ImaChatForegroundState.activeChatId = activeChat
+        ImaChatForegroundState.isViewingNotifications = showNotifications
         if (activeChat != null && isAppInForeground) {
             ImaChatNotificationHelper.cancelChatNotification(context, activeChat)
         }
     }
 
     val currentOpenChatId by rememberUpdatedState(openChatId)
+    val currentShowNotifications by rememberUpdatedState(showNotifications)
     val currentIsAppInForeground by rememberUpdatedState(isAppInForeground)
     val currentBlockedUids by rememberUpdatedState(blockedUids)
     val currentDirectory by rememberUpdatedState(directoryProfiles)
@@ -486,17 +653,31 @@ private fun AuthenticatedImaChatShell(
         }
     }
 
-    val allChats: List<ChatRoom> = (chatsState as? UiState.Success)?.data ?: emptyList()
-    val activeStatusAuthorUids = remember(statusesState) {
-        val nowMs = System.currentTimeMillis()
-        (statusesState as? UiState.Success)?.data
-            ?.filter { (it.expiresAt?.toDate()?.time ?: Long.MAX_VALUE) > nowMs }
-            ?.map { it.authorUid }
-            ?.toSet()
-            ?: emptySet()
+    LaunchedEffect(notifications, uid, blockedUids, settings, showNotifications, isAppInForeground) {
+        if (notifications.isNotEmpty()) {
+            ImaChatNotificationHelper.dispatchIncomingUserNotifications(
+                context = context,
+                currentUid = uid,
+                items = notifications,
+                blockedUids = blockedUids,
+                settings = settings,
+                isViewingNotifications = currentShowNotifications,
+                isAppInForeground = currentIsAppInForeground
+            )
+        }
     }
+
+    val allChats: List<ChatRoom> = (chatsState as? UiState.Success)?.data ?: emptyList()
+    val allStories = (statusesState as? UiState.Success)?.data.orEmpty()
+    val viewedStatusIds by statusViewModel.viewedStatusIds.collectAsStateWithLifecycle()
+    LaunchedEffect(allStories) {
+        if (allStories.isNotEmpty()) {
+            statusViewModel.syncViewedStates(context, allStories)
+        }
+    }
+    val myFollowingUids = remember(myFollowing) { myFollowing.map { it.targetUid }.toSet() }
     val totalUnreadChats = remember(allChats, uid) {
-        allChats.sumOf { (it.unreadCounts[uid] ?: 0L).toInt() }
+        allChats.filter { uid in it.memberUids }.sumOf { (it.unreadCounts[uid] ?: 0L).toInt() }
     }
     val unreadNotificationsCount = remember(notifications) {
         notifications.count { !it.read }
@@ -534,6 +715,80 @@ private fun AuthenticatedImaChatShell(
         }
     }
 
+    val sharePostToChatAction: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { room, post, note, cb ->
+        val me = effectiveMyProfile
+        if (me == null) {
+            cb(false, "Profil bilgileriniz henüz yüklenmedi.")
+        } else {
+            var lastError: String? = null
+            chatViewModel.sendPostShareMessage(
+                chatRoom = room,
+                sender = me,
+                post = post,
+                note = note,
+                onResult = { ok -> cb(ok, if (ok) null else lastError ?: "Gönderi paylaşılamadı.") },
+                onError = { err -> lastError = err }
+            )
+        }
+    }
+    val sharePostToUserAction: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { targetUser, post, note, cb ->
+        val me = effectiveMyProfile
+        if (me == null) {
+            cb(false, "Profil bilgileriniz henüz yüklenmedi.")
+        } else {
+            var lastError: String? = null
+            chatViewModel.sendPostShareToUser(
+                sender = me,
+                targetProfile = targetUser,
+                post = post,
+                note = note,
+                onResult = { ok -> cb(ok, if (ok) null else lastError ?: "Gönderi paylaşılamadı.") },
+                onError = { err -> lastError = err }
+            )
+        }
+    }
+
+    val activeProfileByUid = remember(directoryProfiles, effectiveMyProfile) {
+        (directoryProfiles + listOfNotNull(effectiveMyProfile))
+            .filter { !it.accountFrozen }
+            .associateBy { it.uid }
+    }
+    val dmMessagedPartnerUids = remember(allChats, uid) {
+        allChats
+            .filter {
+                it.chatType == ChatType.DIRECT.name &&
+                    (it.lastMessageAt != null || it.effectiveLastMessageText(uid).isNotBlank())
+            }
+            .flatMap { it.memberUids }
+            .filter { it != uid }
+            .toSet()
+    }
+    val dmPartnerStatusGroups = remember(
+        allStories,
+        myFollowingUids,
+        dmMessagedPartnerUids,
+        activeProfileByUid,
+        uid,
+        blockedUids,
+        viewedStatusIds
+    ) {
+        (myFollowingUids + dmMessagedPartnerUids)
+            .filter { it != uid && it !in blockedUids && it in activeProfileByUid }
+            .mapNotNull { partnerUid ->
+                buildAuthorStatusGroupForUser(
+                    stories = allStories,
+                    targetUid = partnerUid,
+                    authorProfile = activeProfileByUid[partnerUid],
+                    currentUid = uid,
+                    myFollowingUids = myFollowingUids,
+                    blockedUids = blockedUids,
+                    viewedIds = viewedStatusIds
+                )?.let { partnerUid to it }
+            }
+            .toMap()
+    }
+    val activeStatusAuthorUids = remember(dmPartnerStatusGroups) { dmPartnerStatusGroups.keys }
+
     val isOfficialImaChat = isOfficialVerifiedUsername(effectiveMyProfile?.username ?: myAccount?.username)
     val isAccountResolved = (myAccountState !is UiState.Loading) || (myPublicProfile != null)
 
@@ -561,9 +816,56 @@ private fun AuthenticatedImaChatShell(
         com.example.features.admin.isUserModerationActive(it, moderationClockMs)
     }
 
-    LaunchedEffect(isAccountResolved, myAccount?.uid, myPublicProfile?.uid, activeModeration?.status) {
-        if (isAccountResolved && myAccount == null && myPublicProfile == null && activeModeration == null) {
-            AuthRepository(db, auth).restoreReopenedProfileIfNeeded()
+    LaunchedEffect(
+        uid,
+        myAccount?.username,
+        myAccount?.displayName,
+        myAccount?.email,
+        myAccount?.photoUrl,
+        myAccount?.accountFrozen,
+        effectiveMyProfile?.username,
+        effectiveMyProfile?.displayName,
+        effectiveMyProfile?.photoUrl
+    ) {
+        val snapUsername = myAccount?.username?.ifBlank { effectiveMyProfile?.username.orEmpty() }
+            ?: effectiveMyProfile?.username.orEmpty()
+        val snapDisplay = myAccount?.displayName?.ifBlank { effectiveMyProfile?.displayName.orEmpty() }
+            ?: effectiveMyProfile?.displayName.orEmpty()
+        val snapEmail = myAccount?.email?.ifBlank { auth.currentUser?.email.orEmpty() }
+            ?: auth.currentUser?.email.orEmpty()
+        val snapPhoto = myAccount?.photoUrl?.ifBlank { effectiveMyProfile?.photoUrl.orEmpty() }
+            ?: effectiveMyProfile?.photoUrl.orEmpty()
+        if (myAccount?.accountFrozen != true && (snapUsername.isNotBlank() || snapEmail.isNotBlank())) {
+            multiAccountManager.syncCurrentProfileSnapshot(
+                uid = uid,
+                username = snapUsername,
+                displayName = snapDisplay,
+                email = snapEmail,
+                photoUrl = snapPhoto
+            )
+        }
+    }
+
+    val savedAccounts by multiAccountManager.accountsFlow.collectAsStateWithLifecycle()
+    val switchAuthState by switchAuthViewModel.uiState.collectAsStateWithLifecycle()
+    var showAccountSwitcherSheet by rememberSaveable { mutableStateOf(false) }
+    var showAddAccountSheet by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(
+        isAccountResolved,
+        isDeletingAccount,
+        myAccount?.uid,
+        myAccount?.accountFrozen,
+        myPublicProfile?.uid,
+        myPublicProfile?.accountFrozen,
+        activeModeration?.status
+    ) {
+        if (isAccountResolved && !isDeletingAccount && myAccount == null && myPublicProfile == null && activeModeration == null) {
+            AuthRepository(db, auth, multiAccountManager).restoreReopenedProfileIfNeeded()
+        } else if (isAccountResolved && myAccount?.accountFrozen == false && myPublicProfile?.accountFrozen == true && activeModeration == null) {
+            runCatching {
+                db.collection("public_profiles").document(uid).update("accountFrozen", false)
+            }
         }
     }
 
@@ -574,6 +876,50 @@ private fun AuthenticatedImaChatShell(
             isBusy = adminBusy,
             onSubmitAppeal = { reason, details, onDone ->
                 adminViewModel.submitModerationAppeal(reason, details, onDone)
+            },
+            onSignOut = { settingsViewModel.signOut() }
+        )
+        return
+    }
+
+    val isClosedAccountGated = isAccountResolved &&
+        myAccount?.accountFrozen == true &&
+        activeModeration == null &&
+        !isOfficialImaChat
+
+    LaunchedEffect(isClosedAccountGated) {
+        if (isClosedAccountGated) {
+            ImaChatMessageSyncService.stop(context)
+        }
+    }
+
+    if (isClosedAccountGated) {
+        val accountForClosure = myAccount
+        val closureEvaluation = remember(accountForClosure.closedAt, accountForClosure.scheduledDeletionAt) {
+            AccountClosureLifecycle.evaluate(
+                closedAtMs = accountForClosure.closedAt?.toDate()?.time,
+                scheduledDeletionAtMs = accountForClosure.scheduledDeletionAt?.toDate()?.time
+            )
+        }
+        if (closureEvaluation.status == ClosedAccountStatus.EXPIRED) {
+            LaunchedEffect(uid, needsDeleteReauth) {
+                if (!needsDeleteReauth) {
+                    settingsViewModel.deleteExpiredClosedAccount(onCompleted = onAccountExpiredDeleted)
+                }
+            }
+        }
+        ClosedAccountGateScreen(
+            evaluation = closureEvaluation,
+            emailHint = auth.currentUser?.email.orEmpty(),
+            isBusy = settingsBusy,
+            needsReauthForDelete = needsDeleteReauth,
+            errorMessage = settingsFeedback,
+            onReactivate = { newUsername -> settingsViewModel.reactivateClosedAccount(newUsername) },
+            onDeletePermanently = { password ->
+                settingsViewModel.deleteExpiredClosedAccount(
+                    currentPassword = password,
+                    onCompleted = onAccountExpiredDeleted
+                )
             },
             onSignOut = { settingsViewModel.signOut() }
         )
@@ -592,11 +938,12 @@ private fun AuthenticatedImaChatShell(
         openChannelId != null ||
         showNotifications ||
         inspectedUserUid != null ||
+        inspectedOwnProfileFromStatus ||
         showSettingsMain ||
         showAdminPanel ||
         selectedSettingsCategory != null
 
-    BackHandler(enabled = !isFullScreenOverlay && currentTab != MainTab.CHAT) {
+    ImeAwareBackHandler(enabled = !isFullScreenOverlay && currentTab != MainTab.CHAT) {
         currentTab = MainTab.CHAT
     }
 
@@ -714,27 +1061,116 @@ private fun AuthenticatedImaChatShell(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 inspectedUserUid != null -> {
-                    val target = directoryProfiles.firstOrNull { it.uid == inspectedUserUid }
-                    if (target != null) {
-                        OtherUserProfileScreen(
-                            target = target,
-                            profileViewModel = profileViewModel,
-                            isFollowing = myFollowing.any { it.targetUid == target.uid },
-                            isRequested = outgoingRequests.any { it.toUid == target.uid },
-                            myFollowingUids = myFollowing.map { it.targetUid }.toSet(),
-                            onBack = { inspectedUserUid = null },
-                            onMessageClick = {
-                                val me = effectiveMyProfile ?: return@OtherUserProfileScreen
-                                inspectedUserUid = null
-                                chatViewModel.startDirectChat(me, target) { chatId ->
-                                    openChatId = chatId
-                                    currentTab = MainTab.CHAT
-                                }
-                            }
-                        )
-                    } else {
+                    val inspectedState by profileViewModel
+                        .observePublicProfileState(inspectedUserUid!!)
+                        .collectAsStateWithLifecycle(UiState.Loading)
+                    val returnFromInspectedProfile: () -> Unit = {
                         inspectedUserUid = null
+                        statusViewerSession = statusViewerSession?.copy(pausedForProfile = false)
                     }
+                    when (val st = inspectedState) {
+                        is UiState.Loading -> SkeletonListPlaceholder(count = 4, modifier = Modifier.fillMaxSize())
+                        is UiState.Success -> {
+                            val target = st.data
+                            if (target != null && !target.accountFrozen) {
+                                val targetStatusGroup = remember(
+                                    allStories,
+                                    target,
+                                    uid,
+                                    myFollowingUids,
+                                    blockedUids,
+                                    viewedStatusIds
+                                ) {
+                                    buildAuthorStatusGroupForUser(
+                                        stories = allStories,
+                                        targetUid = target.uid,
+                                        authorProfile = target,
+                                        currentUid = uid,
+                                        myFollowingUids = myFollowingUids,
+                                        blockedUids = blockedUids,
+                                        viewedIds = viewedStatusIds
+                                    )
+                                }
+                                OtherUserProfileScreen(
+                                    target = target,
+                                    profileViewModel = profileViewModel,
+                                    isFollowing = target.uid in myFollowingUids,
+                                    isRequested = outgoingRequests.any { it.toUid == target.uid },
+                                    myFollowingUids = myFollowingUids,
+                                    authorStatusGroup = targetStatusGroup,
+                                    availableChats = allChats,
+                                    onSharePostToChat = sharePostToChatAction,
+                                    onSharePostToUser = sharePostToUserAction,
+                                    onOpenStatusGroup = { grp ->
+                                        statusViewerSession = StatusViewerSession(
+                                            groups = listOf(grp),
+                                            activeAuthorUid = grp.authorUid,
+                                            activeStoryIndex = grp.firstUnseenIndex,
+                                            pausedForProfile = false
+                                        )
+                                    },
+                                    onInspectUserProfile = { nextUid -> inspectedUserUid = nextUid },
+                                    onBack = returnFromInspectedProfile,
+                                    onMessageClick = {
+                                        val me = effectiveMyProfile ?: return@OtherUserProfileScreen
+                                        statusViewerSession = null
+                                        inspectedUserUid = null
+                                        chatViewModel.startDirectChat(me, target) { chatId ->
+                                            openChatId = chatId
+                                            currentTab = MainTab.CHAT
+                                        }
+                                    }
+                                )
+                            } else {
+                                UserNotFoundProfileScreen(onBack = returnFromInspectedProfile)
+                            }
+                        }
+                        is UiState.Error -> UserNotFoundProfileScreen(onBack = returnFromInspectedProfile)
+                    }
+                }
+
+                inspectedOwnProfileFromStatus -> {
+                    ProfileScreen(
+                        profileViewModel = profileViewModel,
+                        availableChats = allChats,
+                        onSharePostToChat = sharePostToChatAction,
+                        onSharePostToUser = sharePostToUserAction,
+                        onStartChatWithUser = { target ->
+                            val me = effectiveMyProfile ?: return@ProfileScreen
+                            statusViewerSession = null
+                            inspectedOwnProfileFromStatus = false
+                            chatViewModel.startDirectChat(me, target) { chatId ->
+                                openChatId = chatId
+                                currentTab = MainTab.CHAT
+                            }
+                        },
+                        onChangeUsernameClick = {
+                            statusViewerSession = null
+                            inspectedOwnProfileFromStatus = false
+                            showSettingsMain = true
+                            selectedSettingsCategoryName = SettingsCategory.ACCOUNT.name
+                        },
+                        onOpenSettings = {
+                            statusViewerSession = null
+                            inspectedOwnProfileFromStatus = false
+                            showSettingsMain = true
+                        },
+                        onOpenAdminPanel = if (isOfficialImaChat) {
+                            {
+                                statusViewerSession = null
+                                inspectedOwnProfileFromStatus = false
+                                showAdminPanel = true
+                            }
+                        } else null,
+                        onOpenAccountSwitcher = {
+                            switchAuthViewModel.clearMessages()
+                            showAccountSwitcherSheet = true
+                        },
+                        onBack = {
+                            inspectedOwnProfileFromStatus = false
+                            statusViewerSession = statusViewerSession?.copy(pausedForProfile = false)
+                        }
+                    )
                 }
 
                 showNotifications -> {
@@ -758,9 +1194,23 @@ private fun AuthenticatedImaChatShell(
                         allChats = allChats,
                         directoryProfiles = directoryProfiles,
                         activeStatusAuthorUids = activeStatusAuthorUids,
-                        myFollowingUids = myFollowing.map { it.targetUid }.toSet(),
+                        partnerStatusGroups = dmPartnerStatusGroups,
+                        myFollowingUids = myFollowingUids,
                         onBack = { openChatId = null },
                         onOpenUserProfile = { targetUid -> inspectedUserUid = targetUid },
+                        onOpenPartnerStatus = { partnerUid ->
+                            dmPartnerStatusGroups[partnerUid]?.let { group ->
+                                statusViewerSession = StatusViewerSession(
+                                    groups = listOf(group),
+                                    activeAuthorUid = group.authorUid,
+                                    activeStoryIndex = group.firstUnseenIndex,
+                                    pausedForProfile = false
+                                )
+                            }
+                        },
+                        onOpenGroupInviteLink = { codeOrUrl ->
+                            pendingInviteLookupInput = codeOrUrl
+                        },
                         onBlockUser = { target ->
                             profileViewModel.blockUser(target)
                             openChatId = null
@@ -778,6 +1228,21 @@ private fun AuthenticatedImaChatShell(
                         myProfile = effectiveMyProfile,
                         directoryProfiles = unblockedDirectory,
                         onBack = { openChannelId = null }
+                    )
+                }
+
+                selectedSettingsCategory == SettingsCategory.SAVED -> {
+                    SavedPostsScreen(
+                        profileViewModel = profileViewModel,
+                        availableChats = allChats,
+                        onSharePostToChat = sharePostToChatAction,
+                        onSharePostToUser = sharePostToUserAction,
+                        onOpenUserProfile = { targetUid ->
+                            if (targetUid != uid) {
+                                inspectedUserUid = targetUid
+                            }
+                        },
+                        onBack = { selectedSettingsCategoryName = null }
                     )
                 }
 
@@ -820,6 +1285,11 @@ private fun AuthenticatedImaChatShell(
                         onSelectCategory = { cat -> selectedSettingsCategoryName = cat.name },
                         onSelectLanguage = { lang -> settingsViewModel.setLanguage(lang.code) },
                         onSignOut = { settingsViewModel.signOut() },
+                        savedAccountsCount = savedAccounts.size.coerceAtLeast(1),
+                        onOpenAccountSwitcher = {
+                            switchAuthViewModel.clearMessages()
+                            showAccountSwitcherSheet = true
+                        },
                         onOpenAdminPanel = if (isOfficialImaChat) {
                             { showAdminPanel = true }
                         } else null,
@@ -839,46 +1309,40 @@ private fun AuthenticatedImaChatShell(
                                 myProfile = effectiveMyProfile,
                                 directoryProfiles = unblockedDirectory,
                                 activeStatusAuthorUids = activeStatusAuthorUids,
+                                partnerStatusGroups = dmPartnerStatusGroups,
                                 unreadNotificationsCount = unreadNotificationsCount,
                                 onOpenChat = { chatId -> openChatId = chatId },
                                 onOpenUserProfile = { targetUid -> inspectedUserUid = targetUid },
-                                onOpenNotifications = { showNotifications = true }
+                                onOpenPartnerStatus = { partnerUid ->
+                                    dmPartnerStatusGroups[partnerUid]?.let { group ->
+                                        statusViewerSession = StatusViewerSession(
+                                            groups = listOf(group),
+                                            activeAuthorUid = group.authorUid,
+                                            activeStoryIndex = group.firstUnseenIndex,
+                                            pausedForProfile = false
+                                        )
+                                    }
+                                },
+                                onOpenNotifications = { showNotifications = true },
+                                onOpenGroupInviteLink = { codeOrUrl ->
+                                    pendingInviteLookupInput = codeOrUrl
+                                }
                             )
 
                             MainTab.STATUS -> StatusScreen(
                                 statusViewModel = statusViewModel,
                                 myProfile = effectiveMyProfile,
                                 followerUids = myFollowers.map { it.followerUid },
+                                myFollowingUids = myFollowingUids,
+                                blockedUids = blockedUids,
                                 settings = settings,
-                                chats = allChats,
                                 directoryProfiles = unblockedDirectory,
-                                onShareStatusToChat = { room, story, note, onDone ->
-                                    val me = effectiveMyProfile ?: return@StatusScreen
-                                    chatViewModel.sendStatusShareMessage(
-                                        chatRoom = room,
-                                        sender = me,
-                                        story = story,
-                                        note = note,
-                                        onResult = onDone
-                                    )
-                                },
-                                onShareStatusToUser = { targetUser, story, note, onDone ->
-                                    val me = effectiveMyProfile ?: return@StatusScreen
-                                    chatViewModel.sendStatusShareToUser(
-                                        sender = me,
-                                        targetProfile = targetUser,
-                                        story = story,
-                                        note = note,
-                                        onResult = onDone
-                                    )
-                                },
-                                onReplyStatusToChat = { story, me, replyText ->
-                                    val authorProfile = directoryProfiles.firstOrNull { it.uid == story.authorUid }
-                                    chatViewModel.sendStatusReplyMessage(
-                                        sender = me,
-                                        story = story,
-                                        replyText = replyText,
-                                        authorProfile = authorProfile
+                                onOpenStatusViewer = { groups, authorUid, startStoryIdx ->
+                                    statusViewerSession = StatusViewerSession(
+                                        groups = groups,
+                                        activeAuthorUid = authorUid,
+                                        activeStoryIndex = startStoryIdx,
+                                        pausedForProfile = false
                                     )
                                 }
                             )
@@ -891,6 +1355,9 @@ private fun AuthenticatedImaChatShell(
 
                             MainTab.PROFILE -> ProfileScreen(
                                 profileViewModel = profileViewModel,
+                                availableChats = allChats,
+                                onSharePostToChat = sharePostToChatAction,
+                                onSharePostToUser = sharePostToUserAction,
                                 onStartChatWithUser = { target ->
                                     val me = effectiveMyProfile ?: return@ProfileScreen
                                     chatViewModel.startDirectChat(me, target) { chatId ->
@@ -905,7 +1372,11 @@ private fun AuthenticatedImaChatShell(
                                 onOpenSettings = { showSettingsMain = true },
                                 onOpenAdminPanel = if (isOfficialImaChat) {
                                     { showAdminPanel = true }
-                                } else null
+                                } else null,
+                                onOpenAccountSwitcher = {
+                                    switchAuthViewModel.clearMessages()
+                                    showAccountSwitcherSheet = true
+                                }
                             )
                         }
                     }
@@ -914,5 +1385,191 @@ private fun AuthenticatedImaChatShell(
                 }
             }
         }
+    }
+
+    if (showAccountSwitcherSheet) {
+        val activeSnapshot = SavedAccountEntry(
+            uid = uid,
+            username = myAccount?.username ?: effectiveMyProfile?.username.orEmpty(),
+            displayName = myAccount?.displayName ?: effectiveMyProfile?.displayName.orEmpty(),
+            email = myAccount?.email ?: auth.currentUser?.email.orEmpty(),
+            photoUrl = myAccount?.photoUrl ?: effectiveMyProfile?.photoUrl.orEmpty(),
+            lastActiveAtMs = System.currentTimeMillis(),
+            hasSavedCredential = savedAccounts.firstOrNull { it.uid == uid }?.hasSavedCredential == true
+        )
+        AccountSwitcherSheet(
+            activeUid = uid,
+            savedAccounts = savedAccounts,
+            activeAccountSnapshot = activeSnapshot,
+            switchingAccountUid = switchAuthState.switchingAccountUid,
+            errorMessage = switchAuthState.errorMessage,
+            passwordPromptTarget = switchAuthState.passwordPromptTarget,
+            passwordPromptReason = switchAuthState.passwordPromptReason,
+            onSwitchAccount = { entry -> switchAuthViewModel.switchToSavedAccount(entry) },
+            onSubmitPasswordForSwitch = { entry, password ->
+                switchAuthViewModel.switchToSavedAccount(entry, password)
+            },
+            onDismissPasswordPrompt = { switchAuthViewModel.dismissPasswordPrompt() },
+            onRemoveAccount = { targetUid -> switchAuthViewModel.removeSavedAccount(targetUid) },
+            onAddAnotherAccount = {
+                showAccountSwitcherSheet = false
+                switchAuthViewModel.clearMessages()
+                showAddAccountSheet = true
+            },
+            onDismiss = { showAccountSwitcherSheet = false }
+        )
+    }
+
+    if (showAddAccountSheet) {
+        AddAccountDialogSheet(
+            authViewModel = switchAuthViewModel,
+            onDismiss = { showAddAccountSheet = false }
+        )
+    }
+
+    val activeViewerSession = statusViewerSession
+    if (activeViewerSession != null && !activeViewerSession.pausedForProfile) {
+        val sessionAuthorOrder = remember(activeViewerSession.groups) {
+            activeViewerSession.groups.map { it.authorUid }
+        }
+        val liveGroups = remember(
+            allStories,
+            activeViewerSession,
+            activeProfileByUid,
+            uid,
+            myFollowingUids,
+            blockedUids,
+            viewedStatusIds
+        ) {
+            sessionAuthorOrder.mapNotNull { authorUid ->
+                buildAuthorStatusGroupForUser(
+                    stories = allStories,
+                    targetUid = authorUid,
+                    authorProfile = activeProfileByUid[authorUid],
+                    currentUid = uid,
+                    myFollowingUids = myFollowingUids,
+                    blockedUids = blockedUids,
+                    viewedIds = viewedStatusIds
+                )
+            }.ifEmpty { activeViewerSession.groups }
+        }
+        val initialGroupIdx = liveGroups
+            .indexOfFirst { it.authorUid == activeViewerSession.activeAuthorUid }
+            .let { if (it >= 0) it else 0 }
+
+        StatusViewerDialog(
+            groups = liveGroups,
+            initialGroupIndex = initialGroupIdx,
+            initialStoryIndex = activeViewerSession.activeStoryIndex,
+            currentUid = uid,
+            myProfile = effectiveMyProfile,
+            statusViewModel = statusViewModel,
+            chats = allChats,
+            directoryProfiles = unblockedDirectory,
+            onShareToChat = { room, story, note, onDone ->
+                val me = effectiveMyProfile ?: return@StatusViewerDialog
+                chatViewModel.sendStatusShareMessage(
+                    chatRoom = room,
+                    sender = me,
+                    story = story,
+                    note = note,
+                    onResult = onDone
+                )
+            },
+            onShareToUser = { targetUser, story, note, onDone ->
+                val me = effectiveMyProfile ?: return@StatusViewerDialog
+                chatViewModel.sendStatusShareToUser(
+                    sender = me,
+                    targetProfile = targetUser,
+                    story = story,
+                    note = note,
+                    onResult = onDone
+                )
+            },
+            onReplyToChat = { story, me, replyText ->
+                val authorProfile = directoryProfiles.firstOrNull { it.uid == story.authorUid }
+                chatViewModel.sendStatusReplyMessage(
+                    sender = me,
+                    story = story,
+                    replyText = replyText,
+                    authorProfile = authorProfile
+                )
+            },
+            onOpenAuthorProfile = { authorUid, curGroupUid, curStoryIdx ->
+                statusViewerSession = activeViewerSession.copy(
+                    activeAuthorUid = curGroupUid,
+                    activeStoryIndex = curStoryIdx,
+                    pausedForProfile = true
+                )
+                if (authorUid == uid) {
+                    inspectedOwnProfileFromStatus = true
+                } else {
+                    inspectedUserUid = authorUid
+                }
+            },
+            onDismiss = { statusViewerSession = null }
+        )
+    }
+
+    if (pendingInviteLookupInput != null) {
+        val currentInvite = invitePreview
+        val existingMemberRoom = currentInvite?.let { inv ->
+            allChats.firstOrNull { it.id == inv.chatId && uid in it.memberUids }
+        }
+        val dismissInvitePreview: () -> Unit = {
+            pendingInviteLookupInput = null
+            invitePreview = null
+            inviteLookupError = null
+            isLookingUpInvite = false
+            isJoiningInvite = false
+        }
+        GroupInvitePreviewDialog(
+            invite = currentInvite,
+            isLoading = isLookingUpInvite,
+            isJoining = isJoiningInvite,
+            errorMessage = inviteLookupError,
+            alreadyMember = existingMemberRoom != null,
+            onOpenGroup = {
+                val targetChatId = existingMemberRoom?.id ?: currentInvite?.chatId
+                dismissInvitePreview()
+                if (!targetChatId.isNullOrBlank()) {
+                    openChatId = targetChatId
+                    currentTab = MainTab.CHAT
+                    showNotifications = false
+                    inspectedUserUid = null
+                    inspectedOwnProfileFromStatus = false
+                    openChannelId = null
+                    showSettingsMain = false
+                    showAdminPanel = false
+                    selectedSettingsCategoryName = null
+                }
+            },
+            onConfirmJoin = {
+                val invite = currentInvite ?: return@GroupInvitePreviewDialog
+                val me = effectiveMyProfile ?: return@GroupInvitePreviewDialog
+                isJoiningInvite = true
+                chatViewModel.joinGroupByInvite(
+                    inviteCode = invite.inviteCode,
+                    currentProfile = me,
+                    onJoined = { joinedChatId ->
+                        dismissInvitePreview()
+                        openChatId = joinedChatId
+                        currentTab = MainTab.CHAT
+                        showNotifications = false
+                        inspectedUserUid = null
+                        inspectedOwnProfileFromStatus = false
+                        openChannelId = null
+                        showSettingsMain = false
+                        showAdminPanel = false
+                        selectedSettingsCategoryName = null
+                    },
+                    onError = { err ->
+                        isJoiningInvite = false
+                        inviteLookupError = err
+                    }
+                )
+            },
+            onDismiss = dismissInvitePreview
+        )
     }
 }

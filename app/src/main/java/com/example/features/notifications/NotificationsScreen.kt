@@ -1,6 +1,5 @@
 package com.example.features.notifications
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -27,10 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DoneAll
@@ -76,6 +75,7 @@ import com.example.core.model.NotificationType
 import com.example.core.util.DateFormatUtils
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GradientIconBadge
+import com.example.ui.components.ImeAwareBackHandler
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
 import com.example.ui.components.lazyListScrollbar
@@ -124,7 +124,7 @@ fun NotificationsScreen(
         }
     }
 
-    BackHandler {
+    ImeAwareBackHandler {
         when {
             detailNotificationId != null -> detailNotificationId = null
             selectionMode -> {
@@ -596,9 +596,19 @@ private fun notificationVisualMeta(type: String): NotificationVisualMeta {
             label = "Durum Beğenisi"
         )
         NotificationType.STATUS_COMMENT.name -> NotificationVisualMeta(
-            icon = Icons.Rounded.Comment,
+            icon = Icons.AutoMirrored.Rounded.Comment,
             gradientColors = listOf(PrimaryBlue, Turquoise),
             label = "Durum Yorumu"
+        )
+        NotificationType.POST_LIKE.name -> NotificationVisualMeta(
+            icon = Icons.Rounded.Favorite,
+            gradientColors = listOf(PurpleAccent, Color(0xFFE056FD)),
+            label = "Gönderi Beğenisi"
+        )
+        NotificationType.POST_COMMENT.name -> NotificationVisualMeta(
+            icon = Icons.AutoMirrored.Rounded.Comment,
+            gradientColors = listOf(PrimaryBlue, Turquoise),
+            label = "Gönderi Yorumu"
         )
         else -> NotificationVisualMeta(
             icon = Icons.Rounded.NotificationsNone,

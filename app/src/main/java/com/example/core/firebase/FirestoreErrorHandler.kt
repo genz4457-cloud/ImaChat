@@ -61,6 +61,11 @@ fun unwrapFirestoreMessage(error: Throwable, fallback: String): String {
         .firstOrNull()
     val root = firestoreError ?: error
     val msg = root.localizedMessage ?: root.message ?: fallback
+    val isReadableDomainError = firestoreError == null &&
+        (root is IllegalStateException || root is IllegalArgumentException || root is SecurityException) &&
+        msg.isNotBlank() &&
+        !msg.contains("Firebase", ignoreCase = true) &&
+        !msg.contains("Exception", ignoreCase = true)
     return when {
         msg.contains("PERMISSION_DENIED", ignoreCase = true) ->
             "Bu işlem için yetkiniz bulunmuyor."
@@ -68,6 +73,7 @@ fun unwrapFirestoreMessage(error: Throwable, fallback: String): String {
             "İnternet bağlantınızı kontrol edip tekrar deneyin."
         msg.contains("Quota exceeded", ignoreCase = true) ->
             "Günlük veri kotasına ulaşıldı. Lütfen daha sonra tekrar deneyin."
+        isReadableDomainError -> msg
         else -> fallback
     }
 }

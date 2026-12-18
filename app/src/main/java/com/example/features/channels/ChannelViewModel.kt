@@ -225,6 +225,14 @@ class ChannelViewModel(
         }
     }
 
+    fun editMessage(channel: Channel, message: ChannelMessage, newText: String) {
+        viewModelScope.launch {
+            repository.editChannelMessage(channel, message, newText)
+                .onSuccess { _feedback.value = "Paylaşım güncellendi." }
+                .onFailure { _feedback.value = unwrapFirestoreMessage(it, it.message ?: "Paylaşım düzenlenemedi.") }
+        }
+    }
+
     fun deleteMessage(channelId: String, messageId: String) {
         viewModelScope.launch {
             repository.deleteChannelMessage(channelId, messageId)

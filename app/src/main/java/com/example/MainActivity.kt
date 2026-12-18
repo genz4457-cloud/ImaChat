@@ -31,22 +31,31 @@ import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.stringsForLanguage
 import com.example.core.model.ThemeMode
 import com.example.core.util.DataUriFetcher
+import com.example.core.util.GroupInviteUtils
 import com.example.core.util.ImaChatNotificationHelper
 import com.example.core.util.LocalAppearanceState
+import com.example.core.util.PostShareLinkUtils
 import com.example.core.util.SpecialDayResolver
 import com.example.core.util.ThemePreferences
 import com.example.navigation.ImaChatRoot
+import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.theme.ImaChatTheme
 import com.example.ui.theme.NewYearSnowOverlay
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private var pendingNotificationChatId by mutableStateOf<String?>(null)
+    private var pendingOpenNotifications by mutableStateOf(false)
+    private var pendingGroupInviteCode by mutableStateOf<String?>(null)
+    private var pendingOpenPostId by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingNotificationChatId = intent?.getStringExtra(ImaChatNotificationHelper.EXTRA_OPEN_CHAT_ID)
             ?.takeIf { it.isNotBlank() }
+        pendingOpenNotifications = intent?.getBooleanExtra(ImaChatNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false) == true
+        pendingGroupInviteCode = GroupInviteUtils.extractInviteCode(intent?.dataString)
+        pendingOpenPostId = PostShareLinkUtils.extractPostId(intent?.dataString)
         ImaChatNotificationHelper.recordInstallTimeIfNeeded(applicationContext)
         Coil.setImageLoader(
             ImageLoader.Builder(applicationContext)
@@ -96,7 +105,7 @@ class MainActivity : ComponentActivity() {
                 LocalConfiguration provides localizedConfig,
                 LocalLayoutDirection provides layoutDirection
             ) {
-                val todayKey = SpecialDayResolver.todayKey()
+                val todayKey = com.example.features.chat.rememberTodaySpecialDayKey()
                 val isNewYearSnowTheme = remember(todayKey) {
                     SpecialDayResolver.isTodayNewYearSnowTheme()
                 }
@@ -110,12 +119,19 @@ class MainActivity : ComponentActivity() {
                     fontScaleOption = appearance.fontScale,
                     isNewYearSnowTheme = isNewYearSnowTheme
                 ) {
+                    ImeDismissOnBackEffect()
                     Box(modifier = Modifier.fillMaxSize()) {
                         ImaChatRoot(
                             themePreferences = themePreferences,
                             currentLanguage = activeLanguage,
                             pendingOpenChatId = pendingNotificationChatId,
-                            onConsumePendingOpenChatId = { pendingNotificationChatId = null }
+                            onConsumePendingOpenChatId = { pendingNotificationChatId = null },
+                            pendingOpenNotifications = pendingOpenNotifications,
+                            onConsumePendingOpenNotifications = { pendingOpenNotifications = false },
+                            pendingGroupInviteCode = pendingGroupInviteCode,
+                            onConsumePendingGroupInviteCode = { pendingGroupInviteCode = null },
+                            pendingOpenPostId = pendingOpenPostId,
+                            onConsumePendingOpenPostId = { pendingOpenPostId = null }
                         )
                         if (isNewYearSnowTheme) {
                             NewYearSnowOverlay(darkTheme = isDarkTheme)
@@ -133,6 +149,15 @@ class MainActivity : ComponentActivity() {
             ?.takeIf { it.isNotBlank() }
         if (chatId != null) {
             pendingNotificationChatId = chatId
+        }
+        if (intent.getBooleanExtra(ImaChatNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false)) {
+            pendingOpenNotifications = true
+        }
+        GroupInviteUtils.extractInviteCode(intent.dataString)?.let { code ->
+            pendingGroupInviteCode = code
+        }
+        PostShareLinkUtils.extractPostId(intent.dataString)?.let { postId ->
+            pendingOpenPostId = postId
         }
     }
 }

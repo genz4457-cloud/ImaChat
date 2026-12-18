@@ -253,6 +253,14 @@ class AdminControlRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            runCatching {
+                db.collection("public_profiles").document(targetUid).update(
+                    mapOf(
+                        "accountFrozen" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -284,6 +292,14 @@ class AdminControlRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            runCatching {
+                db.collection("public_profiles").document(targetUid).update(
+                    mapOf(
+                        "accountFrozen" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -329,6 +345,14 @@ class AdminControlRepository(
                 )
             )
             batch.commit().await()
+            runCatching {
+                db.collection("public_profiles").document(targetUid).update(
+                    mapOf(
+                        "accountFrozen" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

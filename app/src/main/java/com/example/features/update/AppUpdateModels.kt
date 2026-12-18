@@ -9,7 +9,8 @@ data class AppUpdateInfo(
     val apkUrl: String,
     val releaseNotes: String,
     val forceUpdate: Boolean,
-    val sha256: String
+    val sha256: String,
+    val downloadPageUrl: String = ""
 )
 
 sealed interface AppUpdateCheckResult {
@@ -38,6 +39,7 @@ object AppUpdateManifestParser {
         val releaseNotes = json.optString("releaseNotes", "").trim()
         val forceUpdate = json.optBoolean("forceUpdate", false)
         val sha256 = json.optString("sha256", "").trim().lowercase()
+        val downloadPageUrl = json.optString("downloadPageUrl", "").trim()
 
         if (versionCode <= 0) {
             throw IllegalArgumentException("Geçersiz versionCode değeri.")
@@ -52,7 +54,23 @@ object AppUpdateManifestParser {
             apkUrl = apkUrl,
             releaseNotes = releaseNotes,
             forceUpdate = forceUpdate,
-            sha256 = sha256
+            sha256 = sha256,
+            downloadPageUrl = downloadPageUrl
+        )
+    }
+
+    fun parseFirestoreMap(data: Map<String, Any?>): AppUpdateInfo? {
+        val versionCode = (data["versionCode"] as? Number)?.toInt() ?: return null
+        val versionName = (data["versionName"] as? String)?.trim().orEmpty()
+        if (versionCode <= 0 || versionName.isEmpty()) return null
+        return AppUpdateInfo(
+            versionCode = versionCode,
+            versionName = versionName,
+            apkUrl = (data["apkUrl"] as? String)?.trim().orEmpty(),
+            releaseNotes = (data["releaseNotes"] as? String)?.trim().orEmpty(),
+            forceUpdate = data["forceUpdate"] as? Boolean ?: false,
+            sha256 = (data["sha256"] as? String)?.trim()?.lowercase().orEmpty(),
+            downloadPageUrl = (data["downloadPageUrl"] as? String)?.trim().orEmpty()
         )
     }
 
@@ -67,10 +85,18 @@ object AppUpdateManifestParser {
     fun isValidSha256(sha256: String): Boolean =
         sha256Regex.matches(sha256.trim().lowercase())
 
+    fun canDirectDownloadApk(remote: AppUpdateInfo): Boolean =
+        isHttpsUrl(remote.apkUrl) && isValidSha256(remote.sha256)
+
     fun isUpdateAvailable(remote: AppUpdateInfo, currentVersionCode: Int): Boolean {
         if (remote.versionCode <= currentVersionCode) return false
         if (!isHttpsUrl(remote.apkUrl)) return false
         if (!isValidSha256(remote.sha256)) return false
         return true
+    }
+
+    fun isActionableUpdate(remote: AppUpdateInfo, currentVersionCode: Int): Boolean {
+        if (remote.versionCode <= currentVersionCode) return false
+        return canDirectDownloadApk(remote) || isHttpsUrl(remote.downloadPageUrl)
     }
 }

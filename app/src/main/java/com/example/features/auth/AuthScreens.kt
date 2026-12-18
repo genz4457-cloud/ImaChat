@@ -2,12 +2,14 @@ package com.example.features.auth
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,10 +36,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -63,6 +67,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -83,7 +88,11 @@ import com.example.core.i18n.LocalAppLanguage
 import com.example.core.i18n.LocalAppStrings
 import com.example.ui.components.GradientIconBadge
 import com.example.ui.components.ImaChatLogo
+import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.components.LanguagePickerSheet
+import com.example.ui.components.UserAvatar
+import com.example.ui.components.VerifiedAccountBadge
+import com.example.ui.components.imeAwareDialogProperties
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
@@ -94,16 +103,45 @@ import java.util.Locale
 @Composable
 fun SplashScreen(onFinished: () -> Unit) {
     val strings = LocalAppStrings.current
-    val scale = remember { Animatable(0.76f) }
+    val logoScale = remember { Animatable(0.28f) }
+    val logoAlpha = remember { Animatable(0f) }
+    val titleAlpha = remember { Animatable(0f) }
+    val titleScale = remember { Animatable(0.88f) }
+
     LaunchedEffect(Unit) {
-        scale.animateTo(
+        launch {
+            logoAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+            )
+        }
+        logoScale.animateTo(
+            targetValue = 1.08f,
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+        )
+        launch {
+            titleAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            )
+        }
+        launch {
+            titleScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+        logoScale.animateTo(
             targetValue = 1f,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessLow
+                stiffness = Spring.StiffnessMediumLow
             )
         )
-        delay(800)
+        delay(550)
         onFinished()
     }
 
@@ -124,21 +162,20 @@ fun SplashScreen(onFinished: () -> Unit) {
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             ImaChatLogo(
-                size = 116.dp,
-                modifier = Modifier.scale(scale.value)
+                size = 124.dp,
+                modifier = Modifier
+                    .scale(logoScale.value)
+                    .alpha(logoAlpha.value)
             )
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(22.dp))
             Text(
                 text = strings.appName,
                 style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onBackground,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = strings.splashTagline,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .scale(titleScale.value)
+                    .alpha(titleAlpha.value)
             )
         }
     }
@@ -147,6 +184,7 @@ fun SplashScreen(onFinished: () -> Unit) {
 @Composable
 fun AuthScreen(
     viewModel: AuthViewModel,
+    savedAccounts: List<SavedAccountEntry> = emptyList(),
     currentLanguage: AppLanguage = AppLanguage.TR,
     onSelectLanguage: (AppLanguage) -> Unit = {}
 ) {
@@ -332,6 +370,16 @@ fun AuthScreen(
             }
 
             if (!isRegisterMode) {
+                if (savedAccounts.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    SavedAccountsSection(
+                        accounts = savedAccounts,
+                        isLoading = state.isLoading,
+                        switchingAccountUid = state.switchingAccountUid,
+                        onSelectAccount = { viewModel.switchToSavedAccount(it) },
+                        onRemoveAccount = { viewModel.removeSavedAccount(it.uid) }
+                    )
+                }
                 Spacer(modifier = Modifier.height(20.dp))
                 DemoAccountsSection(
                     isLoading = state.isLoading,
@@ -347,9 +395,11 @@ fun AuthScreen(
         var resetIdentifier by rememberSaveable { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showForgotDialog = false },
+            properties = imeAwareDialogProperties(),
             title = { Text(strings.forgotPassword) },
             text = {
                 Column {
+                    ImeDismissOnBackEffect()
                     Text(
                         strings.forgotPasswordDesc,
                         style = MaterialTheme.typography.bodySmall,
@@ -392,6 +442,17 @@ fun AuthScreen(
             currentLanguage = currentLanguage,
             onSelect = onSelectLanguage,
             onDismiss = { showLanguageSheet = false }
+        )
+    }
+
+    val promptTarget = state.passwordPromptTarget
+    if (promptTarget != null) {
+        SavedAccountPasswordDialog(
+            entry = promptTarget,
+            reason = state.passwordPromptReason,
+            isLoading = state.switchingAccountUid == promptTarget.uid,
+            onConfirm = { password -> viewModel.switchToSavedAccount(promptTarget, password) },
+            onDismiss = { viewModel.dismissPasswordPrompt() }
         )
     }
 }
@@ -646,6 +707,115 @@ private fun RegisterForm(
                 )
             } else {
                 Text(strings.createAccount, style = MaterialTheme.typography.titleSmall, color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedAccountsSection(
+    accounts: List<SavedAccountEntry>,
+    isLoading: Boolean,
+    switchingAccountUid: String?,
+    onSelectAccount: (SavedAccountEntry) -> Unit,
+    onRemoveAccount: (SavedAccountEntry) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GradientIconBadge(
+                icon = Icons.Rounded.SwapHoriz,
+                gradientColors = listOf(PrimaryBlue, PurpleAccent),
+                size = 34.dp,
+                iconSize = 18.dp,
+                cornerRadius = 10.dp
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Kayıtlı Hesaplar (${accounts.size}/${MultiAccountManager.MAX_SAVED_ACCOUNTS})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "En fazla ${MultiAccountManager.MAX_SAVED_ACCOUNTS} profil kaydedilebilir",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            accounts.forEach { entry ->
+                val isSwitchingThis = switchingAccountUid == entry.uid
+                Surface(
+                    onClick = { if (!isLoading) onSelectAccount(entry) },
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_saved_account_${entry.uid}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        UserAvatar(
+                            photoUrl = entry.photoUrl,
+                            displayName = entry.displayName.ifBlank { entry.username },
+                            size = 42.dp
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = entry.displayName.ifBlank { entry.username.ifBlank { "Kullanıcı" } },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (entry.username.isNotBlank()) {
+                                    VerifiedAccountBadge(username = entry.username, iconSize = 15.dp)
+                                }
+                            }
+                            Text(
+                                text = entry.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: entry.email,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isSwitchingThis) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = PrimaryBlue
+                            )
+                        } else {
+                            IconButton(
+                                onClick = { onRemoveAccount(entry) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Hesabı listeden kaldır",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

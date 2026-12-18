@@ -2,7 +2,6 @@ package com.example.features.channels
 
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,6 +47,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PersonAdd
@@ -112,9 +112,13 @@ import com.example.core.util.DateFormatUtils
 import com.example.core.util.MediaUtils
 import com.example.ui.components.ChannelAvatar
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ImeAwareBackHandler
+import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
+import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.imeAwareModalSheetProperties
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
@@ -143,7 +147,7 @@ fun ChannelDetailScreen(
         channelViewModel.openChannel(channelId)
     }
 
-    BackHandler(onBack = onBack)
+    ImeAwareBackHandler(onBack = onBack)
 
     val channel by channelViewModel.activeChannel.collectAsStateWithLifecycle()
     val messagesState by channelViewModel.activeMessages.collectAsStateWithLifecycle()
@@ -171,6 +175,7 @@ fun ChannelDetailScreen(
     var pendingPhotoUrl by rememberSaveable { mutableStateOf("") }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var previewImageUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingMessage by remember { mutableStateOf<ChannelMessage?>(null) }
 
     val listState = rememberLazyListState()
     val messages = (messagesState as? UiState.Success)?.data.orEmpty()
@@ -365,10 +370,12 @@ fun ChannelDetailScreen(
                                         channelName = channel?.name ?: "",
                                         channelPhotoUrl = channel?.photoUrl,
                                         isAdmin = isAdmin,
+                                        canEdit = isAdmin && !isRestricted,
                                         myReactions = myReactions,
                                         onToggleReaction = { emoji ->
                                             channelViewModel.toggleReaction(channelId, msg.id, emoji)
                                         },
+                                        onEdit = { editingMessage = msg },
                                         onDelete = {
                                             channelViewModel.deleteMessage(channelId, msg.id)
                                         },
@@ -612,6 +619,51 @@ fun ChannelDetailScreen(
             }
         }
     }
+
+    val messageToEdit = editingMessage
+    val activeChForEdit = channel
+    if (messageToEdit != null && activeChForEdit != null) {
+        var editedText by rememberSaveable(messageToEdit.id) { mutableStateOf(messageToEdit.text) }
+        AlertDialog(
+            onDismissRequest = { editingMessage = null },
+            properties = imeAwareDialogProperties(),
+            title = { Text("Kanal Mesajını Düzenle") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ImeDismissOnBackEffect()
+                    OutlinedTextField(
+                        value = editedText,
+                        onValueChange = { editedText = it },
+                        label = { Text("Mesaj metni") },
+                        minLines = 2,
+                        maxLines = 6,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_channel_message_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        channelViewModel.editMessage(activeChForEdit, messageToEdit, editedText)
+                        editingMessage = null
+                    },
+                    enabled = editedText.trim().isNotEmpty() || messageToEdit.mediaUrl.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                    modifier = Modifier.testTag("save_edited_channel_message_button")
+                ) {
+                    Text(strings.save, color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingMessage = null }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -622,8 +674,10 @@ private fun ChannelMessageCard(
     channelName: String,
     channelPhotoUrl: String?,
     isAdmin: Boolean,
+    canEdit: Boolean,
     myReactions: Set<String>,
     onToggleReaction: (String) -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
     onOpenImage: (String) -> Unit
 ) {
@@ -671,15 +725,41 @@ private fun ChannelMessageCard(
                         )
                     }
                 }
-                Text(
-                    text = DateFormatUtils.formatMessageTime(message.createdAt),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = DateFormatUtils.formatMessageTime(message.createdAt),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (message.edited) {
+                        Text(
+                            text = "düzenlendi",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                        )
+                    }
+                }
+                if (canEdit) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("edit_channel_message_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Düzenle",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 if (isAdmin) {
                     IconButton(
                         onClick = onDelete,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("delete_channel_message_${message.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
@@ -868,7 +948,11 @@ private fun ChannelSettingsSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = imeAwareModalSheetProperties()
+    ) {
+        ImeDismissOnBackEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1086,7 +1170,7 @@ private fun ChannelSettingsSheet(
                             }
                             if (!adminProfile?.username.isNullOrBlank()) {
                                 Text(
-                                    text = "@${adminProfile?.username}",
+                                    text = "@${adminProfile.username}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

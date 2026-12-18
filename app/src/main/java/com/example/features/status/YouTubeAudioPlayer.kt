@@ -359,30 +359,23 @@ fun HiddenYouTubeAudioEngine(
 
             val mainHandler = remember { Handler(Looper.getMainLooper()) }
             val bridge = remember(cleanId) {
-                object {
-                    @JavascriptInterface
-                    fun onReady() {
-                        mainHandler.post {
-                            if (webDisposed) return@post
-                            playerReady = true
+                ImaAudioJsBridge(
+                    mainHandler = mainHandler,
+                    isDisposed = { webDisposed },
+                    onReadyCallback = {
+                        playerReady = true
+                        latestOnBufferingChange(false)
+                        latestOnPlaybackError(null)
+                    },
+                    onErrorCallback = {
+                        if (!fallbackSearchTriggered) {
+                            fallbackSearchTriggered = true
+                        } else {
                             latestOnBufferingChange(false)
-                            latestOnPlaybackError(null)
+                            latestOnPlaybackError("Bu ses şu anda oynatılamıyor. Farklı bir ses seçebilirsiniz.")
                         }
                     }
-
-                    @JavascriptInterface
-                    fun onError(code: Int) {
-                        mainHandler.post {
-                            if (webDisposed) return@post
-                            if (!fallbackSearchTriggered) {
-                                fallbackSearchTriggered = true
-                            } else {
-                                latestOnBufferingChange(false)
-                                latestOnPlaybackError("Bu ses şu anda oynatılamıyor. Farklı bir ses seçebilirsiniz.")
-                            }
-                        }
-                    }
-                }
+                )
             }
 
             Box(modifier = modifier.size(220.dp).alpha(0.01f)) {
@@ -610,3 +603,30 @@ private fun buildYouTubeAudioIFrameHtml(
         </html>
     """.trimIndent()
 }
+
+@Suppress("UNUSED_PARAMETER")
+private class ImaAudioJsBridge(
+    private val mainHandler: Handler,
+    private val isDisposed: () -> Boolean,
+    private val onReadyCallback: () -> Unit,
+    private val onErrorCallback: () -> Unit
+) {
+    @JavascriptInterface
+    fun onReady() {
+        mainHandler.post {
+            if (!isDisposed()) {
+                onReadyCallback()
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun onError(code: Int) {
+        mainHandler.post {
+            if (!isDisposed()) {
+                onErrorCallback()
+            }
+        }
+    }
+}
+

@@ -68,6 +68,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.ChatMessage
+import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.imeAwareModalSheetProperties
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
@@ -111,8 +113,10 @@ fun CreatePollSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        properties = imeAwareModalSheetProperties(),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ImeDismissOnBackEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

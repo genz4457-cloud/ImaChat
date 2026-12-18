@@ -69,7 +69,7 @@ private data class EmojiCategory(
 )
 
 private fun normalizeEmojiSearch(raw: String): String {
-    val tr = raw.trim().lowercase(Locale("tr", "TR"))
+    val tr = raw.trim().lowercase(Locale.forLanguageTag("tr-TR"))
     return buildString(tr.length) {
         for (ch in tr) {
             append(

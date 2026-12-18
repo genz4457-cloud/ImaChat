@@ -74,6 +74,12 @@ class SettingsViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _isDeletingAccount = MutableStateFlow(false)
+    val isDeletingAccount: StateFlow<Boolean> = _isDeletingAccount.asStateFlow()
+
+    private val _needsDeleteReauth = MutableStateFlow(false)
+    val needsDeleteReauth: StateFlow<Boolean> = _needsDeleteReauth.asStateFlow()
+
     fun clearFeedback() {
         _feedback.value = null
     }
@@ -212,20 +218,69 @@ class SettingsViewModel(
     fun freezeAccount() {
         viewModelScope.launch {
             _isBusy.value = true
-            authRepository.freezeAccount()
+            authRepository.closeAccount()
                 .onFailure {
                     _isBusy.value = false
-                    _feedback.value = it.message ?: "Hesap dondurulamadı."
+                    _feedback.value = it.message ?: "Hesap kapatılamadı."
+                }
+        }
+    }
+
+    fun reactivateClosedAccount(newUsername: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            authRepository.reactivateClosedAccount(newUsername)
+                .onSuccess {
+                    _isBusy.value = false
+                    _feedback.value = "Hesabınız @$it adıyla yeniden aktif edildi."
+                }
+                .onFailure {
+                    _isBusy.value = false
+                    _feedback.value = it.message ?: "Hesap yeniden aktif edilemedi."
+                }
+        }
+    }
+
+    fun deleteExpiredClosedAccount(
+        currentPassword: String? = null,
+        onCompleted: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isDeletingAccount.value = true
+            _isBusy.value = true
+            authRepository.deleteExpiredClosedAccount(currentPassword)
+                .onSuccess {
+                    _isBusy.value = false
+                    _isDeletingAccount.value = false
+                    _needsDeleteReauth.value = false
+                    onCompleted()
+                }
+                .onFailure { err ->
+                    _isBusy.value = false
+                    _isDeletingAccount.value = false
+                    if (err.message == "REAUTH_REQUIRED") {
+                        _needsDeleteReauth.value = true
+                        _feedback.value = "Güvenlik için lütfen şifrenizi girerek kalıcı silmeyi onaylayın."
+                    } else {
+                        _feedback.value = err.message ?: "Hesap kalıcı olarak silinemedi."
+                    }
                 }
         }
     }
 
     fun deleteAccount(currentPass: String, username: String) {
         viewModelScope.launch {
+            _isDeletingAccount.value = true
             _isBusy.value = true
             authRepository.deleteAccountPermanently(currentPass, username)
+                .onSuccess {
+                    _isBusy.value = false
+                    _isDeletingAccount.value = false
+                }
                 .onFailure {
                     _isBusy.value = false
+                    _isDeletingAccount.value = false
                     _feedback.value = it.message ?: "Hesap silinemedi."
                 }
         }

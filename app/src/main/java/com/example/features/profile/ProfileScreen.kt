@@ -1,10 +1,10 @@
 package com.example.features.profile
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,20 +34,27 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SettingsSuggest
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
@@ -56,6 +63,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -68,11 +77,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -88,24 +101,34 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.i18n.LocalAppStrings
+import com.example.core.model.ChatRoom
+import com.example.core.model.FollowRelation
 import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
 import com.example.core.model.UiState
 import com.example.core.model.UserAccount
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.core.util.MediaUtils
+import com.example.core.util.ProfilePhotoUtils
+import com.example.features.status.StatusAuthorGroup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ImeAwareBackHandler
+import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ProfilePhotoViewerDialog
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.TonalActionIconButton
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
+import com.example.ui.components.imeAwareDialogProperties
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.components.verticalScrollbar
@@ -121,10 +144,15 @@ private enum class ProfileSubScreen {
 @Composable
 fun ProfileScreen(
     profileViewModel: ProfileViewModel,
+    availableChats: List<ChatRoom> = emptyList(),
+    onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onStartChatWithUser: (PublicProfile) -> Unit,
     onChangeUsernameClick: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAdminPanel: (() -> Unit)? = null,
+    onOpenAccountSwitcher: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -150,6 +178,7 @@ fun ProfileScreen(
     var showPostComposer by remember { mutableStateOf(false) }
     var draftPostImages by remember { mutableStateOf<List<String>>(emptyList()) }
     var editingPost by remember { mutableStateOf<ProfilePost?>(null) }
+    var showOwnEnlargedPhoto by rememberSaveable { mutableStateOf(false) }
 
     val postGalleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 6)
@@ -179,21 +208,42 @@ fun ProfileScreen(
     }
 
     if (inspectedUserUid != null) {
-        val target = directory.firstOrNull { it.uid == inspectedUserUid }
-        if (target != null) {
-            OtherUserProfileScreen(
-                target = target,
-                profileViewModel = profileViewModel,
-                isFollowing = following.any { it.targetUid == target.uid },
-                isRequested = outgoingRequests.any { it.toUid == target.uid },
-                myFollowingUids = following.map { it.targetUid }.toSet(),
-                onBack = { inspectedUserUid = null },
-                onMessageClick = {
-                    inspectedUserUid = null
-                    onStartChatWithUser(target)
+        val inspectedProfileState by profileViewModel
+            .observePublicProfileState(inspectedUserUid!!)
+            .collectAsStateWithLifecycle(UiState.Loading)
+        when (val st = inspectedProfileState) {
+            is UiState.Loading -> {
+                SkeletonListPlaceholder(count = 4, modifier = Modifier.fillMaxSize())
+                return
+            }
+            is UiState.Success -> {
+                val target = st.data
+                if (target != null && !target.accountFrozen) {
+                    OtherUserProfileScreen(
+                        target = target,
+                        profileViewModel = profileViewModel,
+                        isFollowing = following.any { it.targetUid == target.uid },
+                        isRequested = outgoingRequests.any { it.toUid == target.uid },
+                        myFollowingUids = following.map { it.targetUid }.toSet(),
+                        availableChats = availableChats,
+                        onSharePostToChat = onSharePostToChat,
+                        onSharePostToUser = onSharePostToUser,
+                        onInspectUserProfile = { nextUid -> inspectedUserUid = nextUid },
+                        onBack = { inspectedUserUid = null },
+                        onMessageClick = {
+                            inspectedUserUid = null
+                            onStartChatWithUser(target)
+                        }
+                    )
+                } else {
+                    UserNotFoundProfileScreen(onBack = { inspectedUserUid = null })
                 }
-            )
-            return
+                return
+            }
+            is UiState.Error -> {
+                UserNotFoundProfileScreen(onBack = { inspectedUserUid = null })
+                return
+            }
         }
     }
 
@@ -205,7 +255,7 @@ fun ProfileScreen(
                     account = account,
                     onBack = { subScreen = ProfileSubScreen.MAIN },
                     onChangeUsernameClick = onChangeUsernameClick,
-                    onSave = { name, bio, website, isPrivate, photoUrl, coverUrl ->
+                    onSave = { name, bio, website, isPrivate, photoUrl, photoUrls, coverUrl ->
                         profileViewModel.updateProfile(
                             displayName = name,
                             bio = bio,
@@ -214,6 +264,7 @@ fun ProfileScreen(
                             birthDate = "",
                             privateAccount = isPrivate,
                             photoUrl = photoUrl,
+                            photoUrls = photoUrls,
                             coverUrl = coverUrl
                         ) { subScreen = ProfileSubScreen.MAIN }
                     }
@@ -233,11 +284,22 @@ fun ProfileScreen(
         ProfileSubScreen.MAIN -> Unit
     }
 
+    if (onBack != null) {
+        ImeAwareBackHandler { onBack() }
+    }
+
     Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("own_profile_back_button")) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                        }
+                    }
+                },
                 title = { Text(strings.profileTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) },
                 actions = {
                     IconButton(
@@ -268,6 +330,15 @@ fun ProfileScreen(
                                 )
                             }
                         }
+                    }
+                    if (onOpenAccountSwitcher != null) {
+                        TonalActionIconButton(
+                            icon = Icons.Rounded.SwapHoriz,
+                            contentDescription = "Hesap Değiştir",
+                            onClick = onOpenAccountSwitcher,
+                            tint = PrimaryBlue,
+                            modifier = Modifier.testTag("profile_account_switcher_button")
+                        )
                     }
                     TonalActionIconButton(
                         icon = Icons.Rounded.SettingsSuggest,
@@ -352,14 +423,46 @@ fun ProfileScreen(
                                     brush = Brush.linearGradient(listOf(Turquoise, PrimaryBlue, PurpleAccent)),
                                     shape = CircleShape
                                 )
+                                .clickable { showOwnEnlargedPhoto = true }
                                 .padding(4.dp)
+                                .testTag("own_profile_avatar_zoom_button")
                         ) {
                             UserAvatar(
                                 photoUrl = account.photoUrl,
                                 displayName = account.displayName,
                                 size = 90.dp
                             )
+                            val ownPhotosCount = ProfilePhotoUtils.normalizeProfilePhotos(account.photoUrl, account.photoUrls).size
+                            if (ownPhotosCount > 1) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = PrimaryBlue,
+                                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.background),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(24.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = ownPhotosCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
                         }
+                    }
+
+                    if (showOwnEnlargedPhoto) {
+                        ProfilePhotoViewerDialog(
+                            photoUrl = account.photoUrl,
+                            displayName = account.displayName,
+                            username = account.username,
+                            photoUrls = account.photoUrls,
+                            onDismiss = { showOwnEnlargedPhoto = false }
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(56.dp))
@@ -404,11 +507,34 @@ fun ProfileScreen(
                                 }
                             }
                         }
-                        Text(
-                            text = "@${account.username}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = PrimaryBlue
-                        )
+                        if (onOpenAccountSwitcher != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onOpenAccountSwitcher() }
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "@${account.username}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = PrimaryBlue
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Hesap Değiştir",
+                                    tint = PrimaryBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "@${account.username}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = PrimaryBlue
+                            )
+                        }
                         if (account.bio.isNotBlank()) {
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(account.bio, style = MaterialTheme.typography.bodyLarge)
@@ -518,6 +644,12 @@ fun ProfileScreen(
                         posts = myPosts,
                         isOwner = true,
                         isPrivateLocked = false,
+                        profileViewModel = profileViewModel,
+                        availableChats = availableChats,
+                        directoryProfiles = directory,
+                        onSharePostToChat = onSharePostToChat,
+                        onSharePostToUser = onSharePostToUser,
+                        onInspectUserProfile = { targetUid -> inspectedUserUid = targetUid },
                         onAddPostClick = {
                             postGalleryLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -546,16 +678,35 @@ fun ProfileScreen(
                 editingPost = null
                 draftPostImages = emptyList()
             },
-            onSave = { title, description, images ->
+            onSave = { title, description, images, hideLikes, hideComments, hideShares, allowComments, allowShare ->
                 val currentEdit = editingPost
                 if (currentEdit != null) {
-                    profileViewModel.updatePost(currentEdit.id, title, description, images) {
+                    profileViewModel.updatePost(
+                        postId = currentEdit.id,
+                        title = title,
+                        description = description,
+                        imageUrls = images,
+                        hideLikeCount = hideLikes,
+                        hideCommentCount = hideComments,
+                        hideShareCount = hideShares,
+                        allowComments = allowComments,
+                        allowShare = allowShare
+                    ) {
                         showPostComposer = false
                         editingPost = null
                         draftPostImages = emptyList()
                     }
                 } else {
-                    profileViewModel.createPost(title, description, images) {
+                    profileViewModel.createPost(
+                        title = title,
+                        description = description,
+                        imageUrls = images,
+                        hideLikeCount = hideLikes,
+                        hideCommentCount = hideComments,
+                        hideShareCount = hideShares,
+                        allowComments = allowComments,
+                        allowShare = allowShare
+                    ) {
                         showPostComposer = false
                         draftPostImages = emptyList()
                     }
@@ -677,9 +828,9 @@ private fun EditProfileScreen(
     account: UserAccount,
     onBack: () -> Unit,
     onChangeUsernameClick: () -> Unit,
-    onSave: (String, String, String, Boolean, String?, String?) -> Unit
+    onSave: (String, String, String, Boolean, String?, List<String>, String?) -> Unit
 ) {
-    BackHandler { onBack() }
+    ImeAwareBackHandler { onBack() }
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val scrollState = rememberScrollState()
@@ -689,17 +840,41 @@ private fun EditProfileScreen(
     var bio by remember { mutableStateOf(account.bio) }
     var website by remember { mutableStateOf(account.website) }
     var privateAccount by remember { mutableStateOf(account.privateAccount) }
-    var newPhotoUrl by remember { mutableStateOf<String?>(null) }
+    var profilePhotos by remember(account.uid, account.photoUrl, account.photoUrls) {
+        mutableStateOf(ProfilePhotoUtils.normalizeProfilePhotos(account.photoUrl, account.photoUrls))
+    }
+    var mainPhotoUrl by remember(account.uid, account.photoUrl, account.photoUrls) {
+        mutableStateOf(
+            ProfilePhotoUtils.normalizeProfilePhotos(account.photoUrl, account.photoUrls).firstOrNull().orEmpty()
+        )
+    }
+    var pendingPhotoSlotIndex by remember { mutableStateOf<Int?>(null) }
+    var viewerStartIndex by remember { mutableIntStateOf(0) }
     var newCoverUrl by remember { mutableStateOf<String?>(null) }
 
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val slotTarget = pendingPhotoSlotIndex
+        pendingPhotoSlotIndex = null
         if (uri != null) {
             scope.launch {
                 val compressed = withContext(Dispatchers.IO) {
-                    MediaUtils.compressImageUriToDataUrl(context, uri, 512)
+                    MediaUtils.compressImageUriToDataUrl(
+                        context = context,
+                        uri = uri,
+                        maxDimension = 512,
+                        quality = 70,
+                        maxBytes = 140_000
+                    )
                 }
                 if (compressed != null) {
-                    newPhotoUrl = compressed
+                    val (updatedList, updatedMain) = ProfilePhotoUtils.addOrReplacePhoto(
+                        currentPhotos = profilePhotos,
+                        currentMainPhotoUrl = mainPhotoUrl,
+                        newPhotoUrl = compressed,
+                        replaceIndex = slotTarget
+                    )
+                    profilePhotos = updatedList
+                    mainPhotoUrl = updatedMain
                 } else {
                     Toast.makeText(context, "Profil fotoğrafı yüklenemedi.", Toast.LENGTH_SHORT).show()
                 }
@@ -732,7 +907,7 @@ private fun EditProfileScreen(
                 title = { Text(strings.editProfile) },
                 actions = {
                     TextButton(onClick = {
-                        onSave(displayName, bio, website, privateAccount, newPhotoUrl, newCoverUrl)
+                        onSave(displayName, bio, website, privateAccount, mainPhotoUrl, profilePhotos, newCoverUrl)
                     }) {
                         Text(strings.save, color = PrimaryBlue, fontWeight = FontWeight.Bold)
                     }
@@ -773,13 +948,260 @@ private fun EditProfileScreen(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                UserAvatar(newPhotoUrl ?: account.photoUrl, displayName, size = 64.dp)
-                OutlinedButton(onClick = {
-                    avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) {
-                    Text("Profil Fotoğrafını Değiştir")
+            var showEditAvatarPreview by remember { mutableStateOf(false) }
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        UserAvatar(
+                            photoUrl = mainPhotoUrl,
+                            displayName = displayName,
+                            size = 62.dp,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    viewerStartIndex = 0
+                                    showEditAvatarPreview = true
+                                }
+                                .testTag("edit_profile_avatar_zoom_button")
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Profil Fotoğrafları (${profilePhotos.size}/${ProfilePhotoUtils.MAX_PROFILE_PHOTOS})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "En fazla 3 fotoğraf ekleyebilirsiniz. Bir tanesi ana profil fotoğrafınız olur.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (profilePhotos.size < ProfilePhotoUtils.MAX_PROFILE_PHOTOS) {
+                            OutlinedButton(
+                                onClick = {
+                                    pendingPhotoSlotIndex = null
+                                    avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("edit_profile_add_photo_button")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Ekle")
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        for (slot in 0 until ProfilePhotoUtils.MAX_PROFILE_PHOTOS) {
+                            val photo = profilePhotos.getOrNull(slot)
+                            val isMain = photo != null && (photo == mainPhotoUrl || (mainPhotoUrl.isBlank() && slot == 0))
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = if (isMain) 2.dp else 1.dp,
+                                    color = if (isMain) PrimaryBlue else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(142.dp)
+                                    .testTag("profile_photo_slot_$slot")
+                            ) {
+                                if (photo != null) {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f)
+                                                .clickable {
+                                                    viewerStartIndex = slot
+                                                    showEditAvatarPreview = true
+                                                }
+                                        ) {
+                                            AsyncImage(
+                                                model = photo,
+                                                contentDescription = "Profil fotoğrafı ${slot + 1}",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            if (isMain) {
+                                                Surface(
+                                                    color = PrimaryBlue,
+                                                    shape = RoundedCornerShape(bottomEnd = 10.dp),
+                                                    modifier = Modifier.align(Alignment.TopStart)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Star,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFFFDE047),
+                                                            modifier = Modifier.size(11.dp)
+                                                        )
+                                                        Text(
+                                                            text = "Ana",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Color.White,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    val (updatedList, updatedMain) = ProfilePhotoUtils.removePhotoAt(
+                                                        currentPhotos = profilePhotos,
+                                                        currentMainPhotoUrl = mainPhotoUrl,
+                                                        index = slot
+                                                    )
+                                                    profilePhotos = updatedList
+                                                    mainPhotoUrl = updatedMain
+                                                },
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .testTag("profile_photo_remove_$slot")
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(24.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color.Black.copy(alpha = 0.6f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Fotoğrafı kaldır",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (isMain) {
+                                                Surface(
+                                                    onClick = {
+                                                        pendingPhotoSlotIndex = slot
+                                                        avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = PrimaryBlue.copy(alpha = 0.12f),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(34.dp)
+                                                        .minimumInteractiveComponentSize()
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = "Değiştir",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = PrimaryBlue,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                Surface(
+                                                    onClick = {
+                                                        val (reordered, promoted) = ProfilePhotoUtils.setMainPhotoAt(
+                                                            currentPhotos = profilePhotos,
+                                                            index = slot
+                                                        )
+                                                        profilePhotos = reordered
+                                                        mainPhotoUrl = promoted
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = PrimaryBlue.copy(alpha = 0.14f),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(34.dp)
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("profile_photo_set_main_$slot")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = "Ana Yap",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = PrimaryBlue,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clickable {
+                                                pendingPhotoSlotIndex = null
+                                                avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                                contentDescription = "Fotoğraf ekle",
+                                                tint = PrimaryBlue,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                            Text(
+                                                text = "Foto ${slot + 1}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+            if (showEditAvatarPreview) {
+                ProfilePhotoViewerDialog(
+                    photoUrl = mainPhotoUrl,
+                    displayName = displayName.ifBlank { account.displayName },
+                    username = account.username,
+                    photoUrls = profilePhotos,
+                    initialIndex = viewerStartIndex,
+                    onDismiss = { showEditAvatarPreview = false }
+                )
             }
 
             OutlinedTextField(
@@ -850,11 +1272,21 @@ private fun FollowListsScreen(
     onBack: () -> Unit,
     onUserClick: (String) -> Unit
 ) {
-    BackHandler { onBack() }
+    ImeAwareBackHandler { onBack() }
     val strings = LocalAppStrings.current
     var tab by rememberSaveable { mutableStateOf(initialTab.coerceIn(0, 1)) }
     val followers by profileViewModel.myFollowers.collectAsStateWithLifecycle()
     val following by profileViewModel.myFollowing.collectAsStateWithLifecycle()
+    val directory by profileViewModel.directoryProfiles.collectAsStateWithLifecycle()
+    val activeDirectoryUids = remember(directory) {
+        directory.filter { !it.accountFrozen }.map { it.uid }.toSet()
+    }
+    val visibleFollowers = remember(followers, directory, activeDirectoryUids) {
+        if (directory.isEmpty()) followers else followers.filter { it.followerUid in activeDirectoryUids }
+    }
+    val visibleFollowing = remember(following, directory, activeDirectoryUids) {
+        if (directory.isEmpty()) following else following.filter { it.targetUid in activeDirectoryUids }
+    }
 
     Scaffold(
         topBar = {
@@ -875,12 +1307,12 @@ private fun FollowListsScreen(
                 .padding(horizontal = 16.dp)
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("${strings.followers} (${followers.size})") })
-                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("${strings.following} (${following.size})") })
+                FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("${strings.followers} (${visibleFollowers.size})") })
+                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("${strings.following} (${visibleFollowing.size})") })
             }
             Spacer(modifier = Modifier.height(10.dp))
             when (tab) {
-                0 -> if (followers.isEmpty()) {
+                0 -> if (visibleFollowers.isEmpty()) {
                     EmptyStateView(Icons.Rounded.PersonAdd, strings.followers, "-")
                 } else {
                     val listState = rememberLazyListState()
@@ -889,7 +1321,7 @@ private fun FollowListsScreen(
                         modifier = Modifier.fillMaxSize().lazyListScrollbar(listState),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(followers, key = { it.id }) { rel ->
+                        items(visibleFollowers, key = { it.id }) { rel ->
                             Surface(
                                 onClick = { onUserClick(rel.followerUid) },
                                 shape = RoundedCornerShape(14.dp),
@@ -910,7 +1342,7 @@ private fun FollowListsScreen(
                         }
                     }
                 }
-                else -> if (following.isEmpty()) {
+                else -> if (visibleFollowing.isEmpty()) {
                     EmptyStateView(Icons.Rounded.PersonSearch, strings.following, "-")
                 } else {
                     val listState = rememberLazyListState()
@@ -919,7 +1351,7 @@ private fun FollowListsScreen(
                         modifier = Modifier.fillMaxSize().lazyListScrollbar(listState),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(following, key = { it.id }) { rel ->
+                        items(visibleFollowing, key = { it.id }) { rel ->
                             Surface(
                                 onClick = { onUserClick(rel.targetUid) },
                                 shape = RoundedCornerShape(14.dp),
@@ -956,34 +1388,163 @@ private fun FollowListsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun UserNotFoundProfileScreen(
+    onBack: () -> Unit
+) {
+    ImeAwareBackHandler { onBack() }
+    val strings = LocalAppStrings.current
+    Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("user_not_found_back_button")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                    }
+                },
+                title = { Text(strings.profileTitle) }
+            )
+        },
+        modifier = Modifier.testTag("user_not_found_screen")
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PersonOff,
+                            contentDescription = "Kullanıcı bulunamadı",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    Text(
+                        text = "Kullanıcı bulunamadı",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Bu hesap kapatılmış, dondurulmuş veya kalıcı olarak silinmiş olabilir.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = onBack,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.back)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun OtherUserProfileScreen(
     target: PublicProfile,
     profileViewModel: ProfileViewModel,
     isFollowing: Boolean,
     isRequested: Boolean,
     myFollowingUids: Set<String>,
+    authorStatusGroup: StatusAuthorGroup? = null,
+    availableChats: List<ChatRoom> = emptyList(),
+    onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onOpenStatusGroup: ((StatusAuthorGroup) -> Unit)? = null,
+    onInspectUserProfile: (String) -> Unit = {},
     onBack: () -> Unit,
     onMessageClick: () -> Unit
 ) {
-    BackHandler { onBack() }
+    if (target.accountFrozen) {
+        UserNotFoundProfileScreen(onBack = onBack)
+        return
+    }
+
+    ImeAwareBackHandler { onBack() }
     val strings = LocalAppStrings.current
     val scrollState = rememberScrollState()
+    val directory by profileViewModel.directoryProfiles.collectAsStateWithLifecycle()
     val targetFollowers by profileViewModel.observeOtherFollowers(target.uid, target.privateAccount)
         .collectAsStateWithLifecycle(emptyList())
+    val targetFollowing by profileViewModel.observeOtherFollowing(target.uid)
+        .collectAsStateWithLifecycle(emptyList())
+
+    val activeDirectoryUids = remember(directory) {
+        directory.filter { !it.accountFrozen }.map { it.uid }.toSet()
+    }
+    val visibleTargetFollowers = remember(targetFollowers, directory, activeDirectoryUids) {
+        if (directory.isEmpty()) targetFollowers else targetFollowers.filter { it.followerUid in activeDirectoryUids }
+    }
+    val visibleTargetFollowing = remember(targetFollowing, directory, activeDirectoryUids) {
+        if (directory.isEmpty()) targetFollowing else targetFollowing.filter { it.targetUid in activeDirectoryUids }
+    }
+
     val canViewPosts = !target.privateAccount || isFollowing
+    val canInspectFollowLists = !target.privateAccount && isFollowing
     val targetPosts by profileViewModel.observePostsForUser(
         targetUid = target.uid,
         targetPrivate = target.privateAccount,
         isFollowing = isFollowing
     ).collectAsStateWithLifecycle(emptyList())
-    val mutualFollowersCount = targetFollowers.count { it.followerUid in myFollowingUids }
+    val mutualFollowersCount = visibleTargetFollowers.count { it.followerUid in myFollowingUids }
+
     var showReportDialog by remember { mutableStateOf(false) }
+    var showFollowListSheet by remember { mutableStateOf(false) }
+    var followListSheetTab by remember { mutableIntStateOf(0) }
+    var showOtherEnlargedPhoto by rememberSaveable { mutableStateOf(false) }
+    var showOtherAvatarMenu by remember { mutableStateOf(false) }
+
+    val openFollowListsSheet: (Int) -> Unit = { initialTab ->
+        when {
+            target.privateAccount -> profileViewModel.showFeedback(
+                "Gizli hesapların takipçi ve takip edilen listesi görüntülenemez."
+            )
+            !isFollowing -> profileViewModel.showFeedback(
+                "Takipçileri ve takip edilenleri görmek için bu hesabı takip edin."
+            )
+            else -> {
+                followListSheetTab = initialTab
+                showFollowListSheet = true
+            }
+        }
+    }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("other_profile_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
                     }
                 },
@@ -1022,7 +1583,93 @@ fun OtherUserProfileScreen(
                 }
             }
             Column(modifier = Modifier.padding(20.dp)) {
-                UserAvatar(target.photoUrl, target.displayName, size = 78.dp, isOnline = target.onlineNow)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box {
+                        UserAvatar(
+                            photoUrl = target.photoUrl,
+                            displayName = target.displayName,
+                            size = 78.dp,
+                            isOnline = target.onlineNow,
+                            hasUnseenStory = authorStatusGroup?.hasUnseen == true,
+                            hasSeenStory = authorStatusGroup != null && !authorStatusGroup.hasUnseen,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (authorStatusGroup != null && onOpenStatusGroup != null) {
+                                        showOtherAvatarMenu = true
+                                    } else {
+                                        showOtherEnlargedPhoto = true
+                                    }
+                                }
+                                .testTag("other_profile_avatar_status_ring")
+                        )
+                        if (authorStatusGroup != null && onOpenStatusGroup != null) {
+                            DropdownMenu(
+                                expanded = showOtherAvatarMenu,
+                                onDismissRequest = { showOtherAvatarMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Profil Fotoğrafını Büyüt") },
+                                    onClick = {
+                                        showOtherAvatarMenu = false
+                                        showOtherEnlargedPhoto = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Durumları Görüntüle (${authorStatusGroup.stories.size})") },
+                                    onClick = {
+                                        showOtherAvatarMenu = false
+                                        onOpenStatusGroup(authorStatusGroup)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (showOtherEnlargedPhoto) {
+                        ProfilePhotoViewerDialog(
+                            photoUrl = target.photoUrl,
+                            displayName = target.displayName,
+                            username = target.username,
+                            photoUrls = target.photoUrls,
+                            onDismiss = { showOtherEnlargedPhoto = false }
+                        )
+                    }
+                    if (authorStatusGroup != null && onOpenStatusGroup != null) {
+                        Surface(
+                            onClick = { onOpenStatusGroup(authorStatusGroup) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (authorStatusGroup.hasUnseen) PrimaryBlue.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                1.dp,
+                                if (authorStatusGroup.hasUnseen) PrimaryBlue.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.testTag("other_profile_view_status_chip")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoStories,
+                                    contentDescription = "Durumları görüntüle",
+                                    tint = if (authorStatusGroup.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "${authorStatusGroup.stories.size} aktif durum",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (authorStatusGroup.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1046,12 +1693,36 @@ fun OtherUserProfileScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(target.bio, style = MaterialTheme.typography.bodyLarge)
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "${target.followersCount} ${strings.followers}  •  ${target.followingCount} ${strings.following}  •  $mutualFollowersCount Ortak",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        StatColumn(
+                            count = if (canInspectFollowLists) visibleTargetFollowers.size else target.followersCount.toInt(),
+                            label = strings.followers,
+                            onClick = { openFollowListsSheet(0) }
+                        )
+                        StatColumn(
+                            count = if (canInspectFollowLists) visibleTargetFollowing.size else target.followingCount.toInt(),
+                            label = strings.following,
+                            onClick = { openFollowListsSheet(1) }
+                        )
+                        StatColumn(
+                            count = mutualFollowersCount,
+                            label = "Ortak",
+                            onClick = { openFollowListsSheet(0) }
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
@@ -1092,6 +1763,12 @@ fun OtherUserProfileScreen(
                 posts = if (canViewPosts) targetPosts else emptyList(),
                 isOwner = false,
                 isPrivateLocked = !canViewPosts,
+                profileViewModel = profileViewModel,
+                availableChats = availableChats,
+                directoryProfiles = directory,
+                onSharePostToChat = onSharePostToChat,
+                onSharePostToUser = onSharePostToUser,
+                onInspectUserProfile = onInspectUserProfile,
                 onAddPostClick = {},
                 onEditPost = {},
                 onDeletePost = {}
@@ -1099,19 +1776,39 @@ fun OtherUserProfileScreen(
         }
     }
 
+    if (showFollowListSheet && canInspectFollowLists) {
+        OtherUserFollowListsSheet(
+            targetUsername = target.username,
+            initialTab = followListSheetTab,
+            followers = visibleTargetFollowers,
+            following = visibleTargetFollowing,
+            onSelectUser = { selectedUid ->
+                showFollowListSheet = false
+                if (selectedUid != profileViewModel.currentUserId) {
+                    onInspectUserProfile(selectedUid)
+                }
+            },
+            onDismiss = { showFollowListSheet = false }
+        )
+    }
+
     if (showReportDialog) {
         var reason by remember { mutableStateOf("Spam") }
         AlertDialog(
             onDismissRequest = { showReportDialog = false },
+            properties = imeAwareDialogProperties(),
             title = { Text(strings.report) },
             text = {
-                OutlinedTextField(
-                    value = reason,
-                    onValueChange = { reason = it },
-                    label = { Text(strings.report) },
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Done),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column {
+                    ImeDismissOnBackEffect()
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text(strings.report) },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Done),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             },
             confirmButton = {
                 Button(onClick = {
@@ -1123,5 +1820,160 @@ fun OtherUserProfileScreen(
                 TextButton(onClick = { showReportDialog = false }) { Text(strings.cancel) }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OtherUserFollowListsSheet(
+    targetUsername: String,
+    initialTab: Int,
+    followers: List<FollowRelation>,
+    following: List<FollowRelation>,
+    onSelectUser: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Text(
+                text = "@$targetUsername • ${strings.connections}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("${strings.followers} (${followers.size})") }
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("${strings.following} (${following.size})") }
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            val listState = rememberLazyListState()
+            if (selectedTab == 0) {
+                if (followers.isEmpty()) {
+                    EmptyStateView(
+                        icon = Icons.Rounded.PersonAdd,
+                        title = strings.followers,
+                        subtitle = "Henüz aktif takipçi yok.",
+                        modifier = Modifier.padding(vertical = 24.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(320.dp)
+                            .lazyListScrollbar(listState),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(followers, key = { it.id }) { rel ->
+                            Surface(
+                                onClick = { onSelectUser(rel.followerUid) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    UserAvatar(
+                                        rel.followerPhotoUrl,
+                                        rel.followerDisplayName.ifBlank { rel.followerUsername },
+                                        size = 42.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                rel.followerDisplayName.ifBlank { rel.followerUsername },
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            VerifiedAccountBadge(username = rel.followerUsername, iconSize = 15.dp)
+                                        }
+                                        Text(
+                                            "@${rel.followerUsername}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (following.isEmpty()) {
+                    EmptyStateView(
+                        icon = Icons.Rounded.PersonSearch,
+                        title = strings.following,
+                        subtitle = "Henüz takip edilen aktif hesap yok.",
+                        modifier = Modifier.padding(vertical = 24.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(320.dp)
+                            .lazyListScrollbar(listState),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(following, key = { it.id }) { rel ->
+                            Surface(
+                                onClick = { onSelectUser(rel.targetUid) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    UserAvatar(
+                                        rel.targetPhotoUrl,
+                                        rel.targetDisplayName.ifBlank { rel.targetUsername },
+                                        size = 42.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                rel.targetDisplayName.ifBlank { rel.targetUsername },
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            VerifiedAccountBadge(username = rel.targetUsername, iconSize = 15.dp)
+                                        }
+                                        Text(
+                                            "@${rel.targetUsername}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+        }
     }
 }

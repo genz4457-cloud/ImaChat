@@ -80,6 +80,8 @@ import com.example.core.i18n.LocalAppStrings
 import com.example.core.util.GifStudioUtils
 import com.example.core.util.GifTextEffect
 import com.example.ui.components.GradientIconBadge
+import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.imeAwareModalSheetProperties
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
@@ -221,7 +223,11 @@ fun ChatGifSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = imeAwareModalSheetProperties()
+    ) {
+        ImeDismissOnBackEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

@@ -91,10 +91,12 @@ import com.example.core.util.MediaUtils
 import com.example.ui.components.ChannelAvatar
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GradientIconBadge
+import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.TonalActionIconButton
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
+import com.example.ui.components.imeAwareModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
@@ -718,7 +720,11 @@ fun CreateChannelSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = imeAwareModalSheetProperties()
+    ) {
+        ImeDismissOnBackEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

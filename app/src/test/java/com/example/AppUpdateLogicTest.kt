@@ -89,4 +89,25 @@ class AppUpdateLogicTest {
         assertEquals(expected, actual)
         assertTrue(AppUpdateManifestParser.isValidSha256(actual))
     }
+
+    @Test
+    fun `parseFirestoreMap and isActionableUpdate support browser fallback when direct apk sha is absent`() {
+        val parsed = AppUpdateManifestParser.parseFirestoreMap(
+            mapOf(
+                "versionCode" to 3L,
+                "versionName" to "1.2",
+                "apkUrl" to "",
+                "downloadPageUrl" to "https://github.com/imachat-org/imachat/releases/latest",
+                "releaseNotes" to "Yeni özellikler",
+                "forceUpdate" to false,
+                "sha256" to ""
+            )
+        )
+        assertTrue(parsed != null)
+        assertEquals(3, parsed!!.versionCode)
+        assertFalse(AppUpdateManifestParser.canDirectDownloadApk(parsed))
+        assertFalse(AppUpdateManifestParser.isUpdateAvailable(parsed, currentVersionCode = 2))
+        assertTrue(AppUpdateManifestParser.isActionableUpdate(parsed, currentVersionCode = 2))
+        assertFalse(AppUpdateManifestParser.isActionableUpdate(parsed, currentVersionCode = 3))
+    }
 }

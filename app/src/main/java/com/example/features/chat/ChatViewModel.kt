@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.firebase.unwrapFirestoreMessage
 import com.example.core.model.ChatMessage
 import com.example.core.model.ChatRoom
+import com.example.core.model.GroupInvite
 import com.example.core.model.MessageType
+import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
 import com.example.core.model.StatusStory
 import com.example.core.model.UiState
@@ -26,6 +28,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Date
+
+fun resolveForwardedFromLabel(original: ChatMessage): String =
+    original.forwardedFrom.trim()
+        .ifBlank { original.senderName.trim() }
+        .ifBlank { "Kullanıcı" }
+        .take(60)
 
 class ChatViewModel(
     private val chatRepository: ChatRepository,
@@ -281,6 +289,62 @@ class ChatViewModel(
         }
     }
 
+    fun sendPostShareMessage(
+        chatRoom: ChatRoom,
+        sender: PublicProfile,
+        post: ProfilePost,
+        note: String = "",
+        onResult: (Boolean) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = chatRepository.sendMessage(
+                chatRoom = chatRoom,
+                senderProfile = sender,
+                text = note.trim(),
+                messageType = MessageType.POST_SHARE,
+                sharedPost = post
+            )
+            result.onSuccess {
+                _actionFeedback.value = "Gönderi sohbette paylaşıldı."
+                onResult(true)
+            }.onFailure {
+                val msg = unwrapFirestoreMessage(it, "Gönderi paylaşılamadı.")
+                _actionFeedback.value = msg
+                onError(msg)
+                onResult(false)
+            }
+        }
+    }
+
+    fun sendPostShareToUser(
+        sender: PublicProfile,
+        targetProfile: PublicProfile,
+        post: ProfilePost,
+        note: String = "",
+        onResult: (Boolean) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = chatRepository.sendPostShareToUser(
+                senderProfile = sender,
+                targetProfile = targetProfile,
+                post = post,
+                note = note
+            )
+            result.onSuccess {
+                val label = targetProfile.username.ifBlank { targetProfile.displayName }.ifBlank { "kullanıcı" }
+                _actionFeedback.value = "Gönderi @$label ile paylaşıldı."
+                onResult(true)
+            }.onFailure {
+                val msg = unwrapFirestoreMessage(it, "Gönderi paylaşılamadı.")
+                _actionFeedback.value = msg
+                onError(msg)
+                onResult(false)
+            }
+        }
+    }
+
     fun sendStatusReplyMessage(
         sender: PublicProfile,
         story: StatusStory,
@@ -299,45 +363,124 @@ class ChatViewModel(
     }
 
     fun forwardMessage(targetRoom: ChatRoom, sender: PublicProfile, original: ChatMessage) {
+        forwardMessagesToChat(targetRoom, sender, listOf(original))
+    }
+
+    fun forwardMessagesToChat(
+        targetRoom: ChatRoom,
+        sender: PublicProfile,
+        originals: List<ChatMessage>,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        val validOriginals = originals.filter { !it.deletedForEveryone }
+        if (validOriginals.isEmpty()) {
+            onResult(false)
+            return
+        }
         viewModelScope.launch {
-            val resolvedType = safeEnum(original.messageType, MessageType.TEXT)
-            val embeddedStatus = if (resolvedType == MessageType.STATUS_SHARE || resolvedType == MessageType.STATUS_REPLY) {
-                StatusStory(
-                    id = original.sharedStatusId,
-                    authorDisplayName = original.sharedStatusAuthorName,
-                    authorUsername = original.sharedStatusAuthorUsername,
-                    statusType = original.sharedStatusType,
-                    textContent = original.sharedStatusText,
-                    mediaUrl = original.sharedStatusMediaUrl,
-                    backgroundColorHex = original.sharedStatusBgHex,
-                    textColorHex = original.sharedStatusTextColorHex,
-                    pollQuestion = original.sharedStatusPollQuestion,
-                    musicTitle = original.sharedStatusMusicTitle,
-                    allowShare = true
+            var allSucceeded = true
+            var firstFailure: Throwable? = null
+            for (original in validOriginals) {
+                val resolvedType = safeEnum(original.messageType, MessageType.TEXT)
+                val embeddedStatus = if (resolvedType == MessageType.STATUS_SHARE || resolvedType == MessageType.STATUS_REPLY) {
+                    StatusStory(
+                        id = original.sharedStatusId,
+                        authorDisplayName = original.sharedStatusAuthorName,
+                        authorUsername = original.sharedStatusAuthorUsername,
+                        statusType = original.sharedStatusType,
+                        textContent = original.sharedStatusText,
+                        mediaUrl = original.sharedStatusMediaUrl,
+                        backgroundColorHex = original.sharedStatusBgHex,
+                        textColorHex = original.sharedStatusTextColorHex,
+                        pollQuestion = original.sharedStatusPollQuestion,
+                        musicTitle = original.sharedStatusMusicTitle,
+                        allowShare = true
+                    )
+                } else null
+                val embeddedPost = if (resolvedType == MessageType.POST_SHARE) {
+                    ProfilePost(
+                        id = original.sharedPostId,
+                        authorUid = original.sharedPostAuthorUid,
+                        authorDisplayName = original.sharedPostAuthorName,
+                        authorUsername = original.sharedPostAuthorUsername,
+                        title = original.sharedPostTitle,
+                        description = original.sharedPostDescription,
+                        imageUrls = original.sharedPostImageUrl.takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList(),
+                        allowShare = true
+                    )
+                } else null
+                val result = chatRepository.sendMessage(
+                    chatRoom = targetRoom,
+                    senderProfile = sender,
+                    text = original.text,
+                    messageType = resolvedType,
+                    mediaUrl = original.mediaUrl.takeIf { it.isNotBlank() },
+                    mediaName = original.mediaName.takeIf { it.isNotBlank() },
+                    mediaDurationSec = original.mediaDurationSec.takeIf { it > 0L },
+                    pollQuestion = original.pollQuestion.takeIf { it.isNotBlank() },
+                    pollOptions = original.pollOptions.takeIf { it.isNotEmpty() },
+                    pollAllowMultiple = if (resolvedType == MessageType.POLL) original.pollAllowMultiple else null,
+                    locationLat = original.locationLat,
+                    locationLng = original.locationLng,
+                    locationTitle = original.locationTitle.takeIf { it.isNotBlank() },
+                    locationAddress = original.locationAddress.takeIf { it.isNotBlank() },
+                    locationLive = if (resolvedType == MessageType.LOCATION) false else null,
+                    locationActive = if (resolvedType == MessageType.LOCATION) true else null,
+                    forwardedFrom = resolveForwardedFromLabel(original),
+                    sharedStatus = embeddedStatus,
+                    sharedPost = embeddedPost
                 )
-            } else null
-            val result = chatRepository.sendMessage(
-                chatRoom = targetRoom,
-                senderProfile = sender,
-                text = original.text,
-                messageType = resolvedType,
-                mediaUrl = original.mediaUrl.takeIf { it.isNotBlank() },
-                mediaName = original.mediaName.takeIf { it.isNotBlank() },
-                mediaDurationSec = original.mediaDurationSec.takeIf { it > 0L },
-                pollQuestion = original.pollQuestion.takeIf { it.isNotBlank() },
-                pollOptions = original.pollOptions.takeIf { it.isNotEmpty() },
-                pollAllowMultiple = if (resolvedType == MessageType.POLL) original.pollAllowMultiple else null,
-                locationLat = original.locationLat,
-                locationLng = original.locationLng,
-                locationTitle = original.locationTitle.takeIf { it.isNotBlank() },
-                locationAddress = original.locationAddress.takeIf { it.isNotBlank() },
-                locationLive = if (resolvedType == MessageType.LOCATION) false else null,
-                locationActive = if (resolvedType == MessageType.LOCATION) true else null,
-                forwardedFrom = original.senderName,
-                sharedStatus = embeddedStatus
-            )
-            result.onSuccess { _actionFeedback.value = "Mesaj iletildi." }
-                .onFailure { _actionFeedback.value = "Mesaj iletilemedi." }
+                result.onFailure {
+                    allSucceeded = false
+                    if (firstFailure == null) firstFailure = it
+                }
+            }
+            if (allSucceeded) {
+                _actionFeedback.value = if (validOriginals.size == 1) "Mesaj iletildi." else "${validOriginals.size} mesaj iletildi."
+            } else {
+                _actionFeedback.value = firstFailure?.let { unwrapFirestoreMessage(it, "Mesaj iletilemedi.") } ?: "Mesaj iletilemedi."
+            }
+            onResult(allSucceeded)
+        }
+    }
+
+    fun forwardMessagesToUser(
+        sender: PublicProfile,
+        targetProfile: PublicProfile,
+        originals: List<ChatMessage>,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        val validOriginals = originals.filter { !it.deletedForEveryone }
+        if (validOriginals.isEmpty()) {
+            onResult(false)
+            return
+        }
+        viewModelScope.launch {
+            var allSucceeded = true
+            var firstFailure: Throwable? = null
+            for (original in validOriginals) {
+                val result = chatRepository.sendForwardedMessageToUser(
+                    senderProfile = sender,
+                    targetProfile = targetProfile,
+                    original = original,
+                    forwardedFromLabel = resolveForwardedFromLabel(original)
+                )
+                result.onFailure {
+                    allSucceeded = false
+                    if (firstFailure == null) firstFailure = it
+                }
+            }
+            if (allSucceeded) {
+                val targetLabel = targetProfile.username.ifBlank { targetProfile.displayName }.ifBlank { "kullanıcı" }
+                _actionFeedback.value = if (validOriginals.size == 1) {
+                    "Mesaj @$targetLabel kullanıcısına iletildi."
+                } else {
+                    "${validOriginals.size} mesaj @$targetLabel kullanıcısına iletildi."
+                }
+            } else {
+                _actionFeedback.value = firstFailure?.let { unwrapFirestoreMessage(it, "Mesaj iletilemedi.") } ?: "Mesaj iletilemedi."
+            }
+            onResult(allSucceeded)
         }
     }
 
@@ -494,6 +637,7 @@ class ChatViewModel(
     fun toggleReaction(chatId: String, message: ChatMessage, emoji: String) {
         viewModelScope.launch {
             chatRepository.toggleReaction(chatId, message, emoji)
+                .onFailure { _actionFeedback.value = unwrapFirestoreMessage(it, "Tepki eklenemedi.") }
         }
     }
 
@@ -539,8 +683,132 @@ class ChatViewModel(
     fun removeGroupMember(chatRoom: ChatRoom, targetUid: String) {
         viewModelScope.launch {
             chatRepository.removeGroupMember(chatRoom, targetUid)
-                .onSuccess { _actionFeedback.value = "Üye gruptan çıkarıldı." }
-                .onFailure { _actionFeedback.value = "Üye çıkarılamadı." }
+                .onSuccess { _actionFeedback.value = "Üye gruptan atıldı." }
+                .onFailure { _actionFeedback.value = unwrapFirestoreMessage(it, "Üye gruptan çıkarılamadı.") }
+        }
+    }
+
+    fun leaveGroup(
+        chatRoom: ChatRoom,
+        deleteMessagesForMe: Boolean = false,
+        onLeft: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            chatRepository.leaveGroup(chatRoom, deleteMessagesForMe)
+                .onSuccess {
+                    _actionFeedback.value = if (deleteMessagesForMe) {
+                        "Gruptan ayrıldınız ve tüm mesajlarınız silindi."
+                    } else {
+                        "Gruptan ayrıldınız. Eski mesajları salt okunur görüntüleyebilirsiniz."
+                    }
+                    onLeft()
+                }
+                .onFailure {
+                    _actionFeedback.value = unwrapFirestoreMessage(it, "Gruptan ayrılınamadı.")
+                }
+        }
+    }
+
+    fun removeLeftGroupFromList(chatRoom: ChatRoom, onRemoved: () -> Unit = {}) {
+        viewModelScope.launch {
+            chatRepository.removeLeftGroupFromList(chatRoom)
+                .onSuccess {
+                    _actionFeedback.value = "Grup sohbet listenizden kaldırıldı."
+                    onRemoved()
+                }
+                .onFailure {
+                    _actionFeedback.value = unwrapFirestoreMessage(it, "Grup kaldırılamadı.")
+                }
+        }
+    }
+
+    fun ensureGroupInviteLink(
+        chatRoom: ChatRoom,
+        onReady: (String) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            chatRepository.ensureGroupInviteLink(chatRoom)
+                .onSuccess { code ->
+                    onReady(code)
+                }
+                .onFailure {
+                    val msg = unwrapFirestoreMessage(it, "Davet bağlantısı oluşturulamadı.")
+                    _actionFeedback.value = msg
+                    onError(msg)
+                }
+        }
+    }
+
+    fun regenerateGroupInviteLink(
+        chatRoom: ChatRoom,
+        onReady: (String) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            chatRepository.regenerateGroupInviteLink(chatRoom)
+                .onSuccess { code ->
+                    _actionFeedback.value = "Yeni davet bağlantısı oluşturuldu."
+                    onReady(code)
+                }
+                .onFailure {
+                    val msg = unwrapFirestoreMessage(it, "Davet bağlantısı yenilenemedi.")
+                    _actionFeedback.value = msg
+                    onError(msg)
+                }
+        }
+    }
+
+    fun revokeGroupInviteLink(
+        chatRoom: ChatRoom,
+        onDone: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            chatRepository.revokeGroupInviteLink(chatRoom)
+                .onSuccess {
+                    _actionFeedback.value = "Grup davet bağlantısı iptal edildi."
+                    onDone()
+                }
+                .onFailure {
+                    val msg = unwrapFirestoreMessage(it, "Davet bağlantısı iptal edilemedi.")
+                    _actionFeedback.value = msg
+                    onError(msg)
+                }
+        }
+    }
+
+    fun lookupGroupInvite(
+        rawInput: String,
+        onFound: (GroupInvite) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            chatRepository.lookupGroupInvite(rawInput)
+                .onSuccess(onFound)
+                .onFailure {
+                    onError(unwrapFirestoreMessage(it, "Davet bağlantısı doğrulanamadı."))
+                }
+        }
+    }
+
+    fun joinGroupByInvite(
+        inviteCode: String,
+        currentProfile: PublicProfile,
+        onJoined: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            chatRepository.joinGroupByInvite(inviteCode, currentProfile)
+                .onSuccess { chatId ->
+                    _actionFeedback.value = "Gruba katıldınız."
+                    onJoined(chatId)
+                }
+                .onFailure {
+                    val msg = unwrapFirestoreMessage(it, "Gruba katılınamadı.")
+                    _actionFeedback.value = msg
+                    onError(msg)
+                }
         }
     }
 

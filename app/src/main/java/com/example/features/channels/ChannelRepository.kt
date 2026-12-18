@@ -14,6 +14,7 @@ import com.example.core.model.isOfficialImaChatChannel
 import com.example.core.model.safeEnum
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
@@ -513,6 +514,7 @@ class ChannelRepository(
                 "text" to cleanText.take(4000),
                 "mediaUrl" to mediaUrl,
                 "reactionCounts" to emptyMap<String, Long>(),
+                "edited" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -537,17 +539,74 @@ class ChannelRepository(
         }
     }
 
+    suspend fun editChannelMessage(
+        channel: Channel,
+        message: ChannelMessage,
+        newText: String
+    ): Result<Unit> {
+        val cleanText = newText.trim().take(4000)
+        if (cleanText.isEmpty() && message.mediaUrl.isBlank()) {
+            return Result.failure(IllegalArgumentException("Kanal mesajı boş olamaz."))
+        }
+        val path = "channels/${channel.id}/messages/${message.id}"
+        return try {
+            val uid = requireUid()
+            if (channel.isModerationRestricted()) {
+                return Result.failure(IllegalStateException("Bu kanal @imachat tarafından kısıtlandığı için mesaj düzenlenemez."))
+            }
+            if (uid !in channel.adminUids) {
+                return Result.failure(IllegalStateException("Yalnızca kanal yöneticileri mesajları düzenleyebilir."))
+            }
+            val msgRef = db.collection("channels").document(channel.id)
+                .collection("messages").document(message.id)
+            msgRef.update(
+                mapOf(
+                    "text" to cleanText,
+                    "edited" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            refreshChannelLastMessagePreview(channel.id)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteChannelMessage(channelId: String, messageId: String): Result<Unit> {
         val path = "channels/$channelId/messages/$messageId"
         return try {
             requireUid()
             db.document(path).delete().await()
+            refreshChannelLastMessagePreview(channelId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun refreshChannelLastMessagePreview(channelId: String) {
+        runCatching {
+            val channelRef = db.collection("channels").document(channelId)
+            val msgsSnap = channelRef.collection("messages").get().await()
+            val newest = msgsSnap.toObjects(ChannelMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .maxByOrNull { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+            val preview = newest?.let {
+                it.text.trim().ifBlank { if (it.mediaUrl.isNotBlank()) "📷 Fotoğraf" else "" }
+            }?.take(500).orEmpty()
+            channelRef.update(
+                mapOf(
+                    "lastMessageText" to preview,
+                    "lastMessageAt" to newest?.createdAt,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
         }
     }
 

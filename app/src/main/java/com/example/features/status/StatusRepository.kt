@@ -21,6 +21,9 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -156,6 +159,7 @@ class StatusRepository(
         textPosition: TextPositionOption,
         privacy: StatusPrivacy,
         followerUids: List<String>,
+        selectedAudienceUids: List<String> = emptyList(),
         mediaScale: Double = 1.0,
         mediaOffsetX: Double = 0.0,
         mediaOffsetY: Double = 0.0,
@@ -174,8 +178,18 @@ class StatusRepository(
     ): Result<Unit> {
         val uid = requireUid()
         val docRef = db.collection("statuses").document()
-        val visibilityPublic = privacy == StatusPrivacy.PUBLIC
-        val audience = (listOf(uid) + followerUids.filter { it.isNotBlank() }).distinct().take(100)
+        val visibilityPublic = privacy == StatusPrivacy.PUBLIC && !author.privateAccount
+        val cleanFollowerUids = followerUids.filter { it.isNotBlank() }
+        val audience = when (privacy) {
+            StatusPrivacy.CLOSE_FRIENDS -> {
+                val allowedSelected = selectedAudienceUids
+                    .filter { it.isNotBlank() && (!author.privateAccount || it in cleanFollowerUids) }
+                (listOf(uid) + allowedSelected).distinct().take(100)
+            }
+            StatusPrivacy.FOLLOWERS, StatusPrivacy.PUBLIC -> {
+                (listOf(uid) + cleanFollowerUids).distinct().take(100)
+            }
+        }
         val expiresAt = Timestamp(Date(System.currentTimeMillis() + 24L * 60L * 60L * 1000L))
         val maxDurationSec = if (statusType == StatusType.VIDEO) 60 else 30
         val clampedDurationSec = durationSec.coerceIn(3, maxDurationSec).toLong()
@@ -189,10 +203,22 @@ class StatusRepository(
             return Result.failure(IllegalArgumentException("Seçilen medya dosyası izin verilen boyutu aşıyor."))
         }
 
+        var cumulativeOverlayBytes = 0
         val cleanOverlays = overlays.take(20).mapNotNull { item ->
-            val trimmedText = item.text.trim().take(500)
+            val kind = when (item.kind) {
+                "EMOJI" -> "EMOJI"
+                "GIF" -> "GIF"
+                else -> "TEXT"
+            }
+            val maxItemTextLen = if (kind == "GIF") 24_000 else 500
+            val trimmedText = item.text.trim().take(maxItemTextLen)
             if (trimmedText.isEmpty()) return@mapNotNull null
-            val kind = if (item.kind == "EMOJI") "EMOJI" else "TEXT"
+            if (kind == "GIF") {
+                if (cumulativeOverlayBytes + trimmedText.length > 260_000) {
+                    return@mapNotNull null
+                }
+                cumulativeOverlayBytes += trimmedText.length
+            }
             mapOf(
                 "id" to item.id.take(64).ifBlank { "ov_${System.nanoTime()}" },
                 "kind" to kind,
@@ -251,24 +277,27 @@ class StatusRepository(
                 payloadMap["pollOffsetY"] = pollOffsetY.coerceIn(-1.0, 1.0)
                 payloadMap["pollScale"] = pollScale.coerceIn(0.4, 3.0)
             }
-            if ((cleanMusicId != null || cleanMusicAudioUrl != null) && music != null) {
-                val safeMusicDuration = music.durationSec.coerceIn(0, 3600)
-                val safeStart = music.startSec.coerceIn(0, safeMusicDuration.coerceAtLeast(3600))
+            music?.takeIf { cleanMusicId != null || cleanMusicAudioUrl != null }?.let { activeMusic ->
+                val safeMusicDuration = activeMusic.durationSec.coerceIn(0, 3600)
+                val safeStart = activeMusic.startSec.coerceIn(0, safeMusicDuration.coerceAtLeast(3600))
                 val safeStyle = com.example.core.model.MusicDisplayStyle.entries
-                    .firstOrNull { it.name == music.displayStyle }
-                    ?: com.example.core.model.MusicDisplayStyle.GLASS_PILL
+                    .firstOrNull { it.name == activeMusic.displayStyle }
+                    ?: com.example.core.model.MusicDisplayStyle.COMPACT_CHIP
                 payloadMap["musicVideoId"] = cleanMusicId ?: "trk_${System.currentTimeMillis()}"
-                payloadMap["musicTitle"] = music.title.trim().ifBlank { "Müzik" }.take(160)
-                payloadMap["musicArtist"] = music.artist.trim().take(100)
-                payloadMap["musicArtworkUrl"] = music.artworkUrl.trim().take(500)
+                payloadMap["musicTitle"] = activeMusic.title.trim().ifBlank { "Müzik" }.take(160)
+                payloadMap["musicArtist"] = activeMusic.artist.trim().take(100)
+                payloadMap["musicArtworkUrl"] = activeMusic.artworkUrl.trim().take(500)
                 if (cleanMusicAudioUrl != null) {
                     payloadMap["musicAudioUrl"] = cleanMusicAudioUrl
                 }
                 payloadMap["musicDurationSec"] = safeMusicDuration.toLong()
                 payloadMap["musicStartSec"] = safeStart.toLong()
                 payloadMap["musicDisplayStyle"] = safeStyle.name
+                payloadMap["musicOffsetX"] = activeMusic.offsetX.coerceIn(-1.0, 1.0)
+                payloadMap["musicOffsetY"] = activeMusic.offsetY.coerceIn(-1.0, 1.0)
+                payloadMap["musicScale"] = activeMusic.scale.coerceIn(0.45, 1.6)
             }
-            val payload = payloadMap.filterValues { it != null } as Map<String, Any>
+            val payload: Map<String, Any> = payloadMap.entries.mapNotNull { (k, v) -> v?.let { k to it } }.toMap()
 
             docRef.set(payload).await()
             Result.success(Unit)
@@ -314,6 +343,32 @@ class StatusRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun fetchViewedStatusIds(uid: String, statusIds: List<String>): Set<String> {
+        if (uid.isBlank() || statusIds.isEmpty()) return emptySet()
+        return try {
+            coroutineScope {
+                statusIds.distinct().take(40).map { statusId ->
+                    async {
+                        runCatching {
+                            val exists = db.collection("statuses")
+                                .document(statusId)
+                                .collection("views")
+                                .document(uid)
+                                .get()
+                                .await()
+                                .exists()
+                            if (exists) statusId else null
+                        }.getOrNull()
+                    }
+                }.awaitAll().filterNotNull().toSet()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptySet()
         }
     }
 
@@ -404,7 +459,12 @@ class StatusRepository(
         }
     }
 
-    suspend fun addComment(story: StatusStory, commenter: PublicProfile, text: String): Result<Unit> {
+    suspend fun addComment(
+        story: StatusStory,
+        commenter: PublicProfile,
+        text: String,
+        replyToUid: String? = null
+    ): Result<Unit> {
         val uid = requireUid()
         val clean = text.trim()
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Yorum boş olamaz."))
@@ -439,6 +499,23 @@ class StatusRepository(
                         "actorPhotoUrl" to commenter.photoUrl,
                         "type" to NotificationType.STATUS_COMMENT.name,
                         "title" to "Duruma yorum",
+                        "body" to "@${commenter.username}: ${clean.take(100)}",
+                        "targetId" to story.id,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else if (!replyToUid.isNullOrBlank() && replyToUid != uid) {
+                batch.set(
+                    db.collection("notifications").document(),
+                    mapOf(
+                        "recipientUid" to replyToUid,
+                        "actorUid" to uid,
+                        "actorUsername" to commenter.username,
+                        "actorDisplayName" to commenter.displayName,
+                        "actorPhotoUrl" to commenter.photoUrl,
+                        "type" to NotificationType.STATUS_COMMENT.name,
+                        "title" to "Yorumuna yanıt",
                         "body" to "@${commenter.username}: ${clean.take(100)}",
                         "targetId" to story.id,
                         "read" to false,

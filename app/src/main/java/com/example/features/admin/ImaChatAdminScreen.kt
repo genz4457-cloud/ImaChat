@@ -2,7 +2,6 @@ package com.example.features.admin
 
 import android.Manifest
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -86,6 +85,7 @@ import com.example.core.util.DateFormatUtils
 import com.example.core.util.ImaChatNotificationHelper
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GradientIconBadge
+import com.example.ui.components.ImeAwareBackHandler
 import com.example.ui.components.VerifiedAccountBadge
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.ui.components.lazyListScrollbar
@@ -103,7 +103,7 @@ fun ImaChatAdminScreen(
     adminViewModel: AdminControlViewModel,
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
+    ImeAwareBackHandler { onBack() }
 
     if (!isOfficialVerifiedUsername(account?.username)) {
         Scaffold(

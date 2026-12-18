@@ -1,6 +1,8 @@
 package com.example.features.update
 
 import android.content.Context
+import android.content.Intent
+import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -62,15 +64,29 @@ class AppUpdateViewModel(
     val availableUpdate: StateFlow<AppUpdateInfo?> = _availableUpdate.asStateFlow()
 
     private var hasAutoCheckedThisSession = false
+    private var hasAutoCheckedAfterAuth = false
     private var snoozedVersionCode: Int? = null
     private var notifiedVersionCode: Int? = null
     private var downloadJob: Job? = null
 
+    fun checkForUpdatesAfterAuth(context: Context? = null) {
+        if (hasAutoCheckedAfterAuth) return
+        if (_availableUpdate.value != null) {
+            hasAutoCheckedAfterAuth = true
+            return
+        }
+        val currentState = _uiState.value
+        if (currentState !is AppUpdateUiState.Idle) return
+        hasAutoCheckedAfterAuth = true
+        checkForUpdates(context = context, manual = false, forceAutoCheck = true)
+    }
+
     fun checkForUpdates(
         context: Context? = null,
-        manual: Boolean = false
+        manual: Boolean = false,
+        forceAutoCheck: Boolean = false
     ) {
-        if (!manual && hasAutoCheckedThisSession) return
+        if (!manual && !forceAutoCheck && hasAutoCheckedThisSession) return
         if (!manual) {
             hasAutoCheckedThisSession = true
         }
@@ -143,6 +159,28 @@ class AppUpdateViewModel(
                 else -> _availableUpdate.value
             }
             ?: return
+
+        if (!AppUpdateManifestParser.canDirectDownloadApk(update) &&
+            AppUpdateManifestParser.isHttpsUrl(update.downloadPageUrl)
+        ) {
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, update.downloadPageUrl.toUri()).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                if (!update.forceUpdate) {
+                    snoozedVersionCode = update.versionCode
+                    _uiState.value = AppUpdateUiState.Idle
+                }
+            }.onFailure { err ->
+                _uiState.value = AppUpdateUiState.Error(
+                    update = update,
+                    message = err.localizedMessage ?: "Güncelleme bağlantısı açılamadı.",
+                    isCheckError = false
+                )
+            }
+            return
+        }
 
         downloadJob?.cancel()
         val appContext = context.applicationContext

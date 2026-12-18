@@ -31,7 +31,7 @@ enum class WhoCanMessage(val label: String) {
 enum class StatusPrivacy(val label: String) {
     PUBLIC("Herkes"),
     FOLLOWERS("Takipçilerim"),
-    CLOSE_FRIENDS("Yakın Arkadaşlar")
+    CLOSE_FRIENDS("Seçili Kişiler")
 }
 
 enum class ChatType {
@@ -39,7 +39,7 @@ enum class ChatType {
 }
 
 enum class MessageType {
-    TEXT, IMAGE, VIDEO, AUDIO, FILE, POLL, LOCATION, GIF, STATUS_SHARE, STATUS_REPLY
+    TEXT, IMAGE, VIDEO, AUDIO, FILE, POLL, LOCATION, GIF, STATUS_SHARE, STATUS_REPLY, POST_SHARE
 }
 
 enum class StatusType {
@@ -59,7 +59,7 @@ enum class FollowRequestStatus {
 }
 
 enum class NotificationType {
-    MESSAGE, GROUP, FOLLOW_REQUEST, NEW_FOLLOWER, STATUS_LIKE, STATUS_COMMENT
+    MESSAGE, GROUP, FOLLOW_REQUEST, NEW_FOLLOWER, STATUS_LIKE, STATUS_COMMENT, POST_LIKE, POST_COMMENT
 }
 
 inline fun <reified T : Enum<T>> safeEnum(raw: String?, default: T): T {
@@ -75,6 +75,7 @@ data class UserAccount(
     val displayName: String = "",
     val bio: String = "",
     val photoUrl: String = "",
+    val photoUrls: List<String> = emptyList(),
     val coverUrl: String = "",
     val birthDate: String = "",
     val city: String = "",
@@ -86,6 +87,8 @@ data class UserAccount(
     val followersCount: Long = 0L,
     val followingCount: Long = 0L,
     val accountFrozen: Boolean = false,
+    val closedAt: Timestamp? = null,
+    val scheduledDeletionAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -99,6 +102,7 @@ data class PublicProfile(
     val displayName: String = "",
     val bio: String = "",
     val photoUrl: String = "",
+    val photoUrls: List<String> = emptyList(),
     val coverUrl: String = "",
     val city: String = "",
     val website: String = "",
@@ -110,6 +114,8 @@ data class PublicProfile(
     val followersCount: Long = 0L,
     val followingCount: Long = 0L,
     val accountFrozen: Boolean = false,
+    val closedAt: Timestamp? = null,
+    val scheduledDeletionAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -190,8 +196,10 @@ data class ChatRoom(
     val groupName: String = "",
     val groupDescription: String = "",
     val groupPhotoUrl: String = "",
+    val inviteCode: String = "",
     val onlyAdminsCanMessage: Boolean = false,
     val memberUids: List<String> = emptyList(),
+    val leftMemberUids: List<String> = emptyList(),
     val adminUids: List<String> = emptyList(),
     val memberSummaries: Map<String, Map<String, Any?>> = emptyMap(),
     val pinnedByUids: List<String> = emptyList(),
@@ -201,12 +209,36 @@ data class ChatRoom(
     val typingUids: List<String> = emptyList(),
     val unreadCounts: Map<String, Long> = emptyMap(),
     val lastMessageText: String = "",
+    val perUserLastMessageText: Map<String, String> = emptyMap(),
     val lastMessageType: String = MessageType.TEXT.name,
     val lastMessageSenderId: String = "",
     val lastMessageAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class GroupInvite(
+    @DocumentId val id: String = "",
+    val inviteCode: String = "",
+    val chatId: String = "",
+    val groupName: String = "",
+    val groupDescription: String = "",
+    val groupPhotoUrl: String = "",
+    val createdBy: String = "",
+    val memberCount: Long = 1L,
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+const val DELETED_MESSAGE_PLACEHOLDER = "Bu mesaj silindi"
+
+fun ChatRoom.effectiveLastMessageText(uid: String): String {
+    val raw = perUserLastMessageText[uid] ?: lastMessageText
+    return if (raw.trim() == DELETED_MESSAGE_PLACEHOLDER) "" else raw
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -247,6 +279,13 @@ data class ChatMessage(
     val sharedStatusTextColorHex: String = "#FFFFFF",
     val sharedStatusPollQuestion: String = "",
     val sharedStatusMusicTitle: String = "",
+    val sharedPostId: String = "",
+    val sharedPostAuthorUid: String = "",
+    val sharedPostAuthorName: String = "",
+    val sharedPostAuthorUsername: String = "",
+    val sharedPostTitle: String = "",
+    val sharedPostDescription: String = "",
+    val sharedPostImageUrl: String = "",
     val reactions: Map<String, String> = emptyMap(),
     val deliveredToUids: List<String> = emptyList(),
     val deliveredAtBy: Map<String, Timestamp?> = emptyMap(),
@@ -262,6 +301,7 @@ data class ChatMessage(
 
 @Keep
 enum class MusicDisplayStyle(val label: String) {
+    COMPACT_CHIP("Mini Rozet"),
     GLASS_PILL("Şeffaf Kart"),
     ALBUM_CARD("Albüm Kartı"),
     MINIMAL_TEXT("Sadece Yazı"),
@@ -278,7 +318,10 @@ data class StatusMusicTrack(
     val audioUrl: String = "",
     val durationSec: Int = 0,
     val startSec: Int = 0,
-    val displayStyle: String = MusicDisplayStyle.GLASS_PILL.name
+    val displayStyle: String = MusicDisplayStyle.COMPACT_CHIP.name,
+    val offsetX: Double = 0.0,
+    val offsetY: Double = -0.30,
+    val scale: Double = 0.85
 )
 
 @Keep
@@ -341,6 +384,9 @@ data class StatusStory(
     val musicDurationSec: Long = 0L,
     val musicStartSec: Long = 0L,
     val musicDisplayStyle: String = MusicDisplayStyle.GLASS_PILL.name,
+    val musicOffsetX: Double = 0.0,
+    val musicOffsetY: Double = -0.30,
+    val musicScale: Double = 0.85,
     val expiresAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
@@ -411,8 +457,58 @@ data class ProfilePost(
     val imageUrls: List<String> = emptyList(),
     val visibilityPublic: Boolean = true,
     val audienceUids: List<String> = emptyList(),
+    val likesCount: Long = 0L,
+    val commentsCount: Long = 0L,
+    val sharesCount: Long = 0L,
+    val hideLikeCount: Boolean = false,
+    val hideCommentCount: Boolean = false,
+    val hideShareCount: Boolean = false,
+    val allowComments: Boolean = true,
+    val allowShare: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PostLike(
+    val likerUid: String = "",
+    val authorUid: String = "",
+    val visibilityPublic: Boolean = true,
+    val likerUsername: String = "",
+    val likerDisplayName: String = "",
+    val likerPhotoUrl: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PostComment(
+    @DocumentId val id: String = "",
+    val postId: String = "",
+    val authorUid: String = "",
+    val commenterUid: String = "",
+    val visibilityPublic: Boolean = true,
+    val commenterUsername: String = "",
+    val commenterDisplayName: String = "",
+    val commenterPhotoUrl: String = "",
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SavedPostItem(
+    @DocumentId val id: String = "",
+    val postId: String = "",
+    val authorUid: String = "",
+    val authorUsername: String = "",
+    val authorDisplayName: String = "",
+    val authorPhotoUrl: String = "",
+    val title: String = "",
+    val description: String = "",
+    val coverImageUrl: String = "",
+    @ServerTimestamp val savedAt: Timestamp? = null
 )
 
 enum class ChannelSenderMode {
@@ -479,6 +575,7 @@ data class ChannelMessage(
     val text: String = "",
     val mediaUrl: String = "",
     val reactionCounts: Map<String, Long> = emptyMap(),
+    val edited: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

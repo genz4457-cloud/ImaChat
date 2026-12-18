@@ -77,8 +77,10 @@ import com.example.core.model.ReportEntry
 import com.example.core.model.UserModerationRecord
 import com.example.core.util.DateFormatUtils
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
+import com.example.ui.components.imeAwareDialogProperties
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
@@ -167,7 +169,7 @@ private fun formatRemainingDuration(untilMs: Long, nowMs: Long): String {
 }
 
 private fun formatUntilDateTime(untilMs: Long): String {
-    return SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr", "TR")).format(Date(untilMs))
+    return SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.forLanguageTag("tr-TR")).format(Date(untilMs))
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -764,8 +766,8 @@ private fun ReportModerationCard(
                 }
             }
 
-            if (targetDeleted || targetSuspended) {
-                ModerationStatusPill(moderation = targetModeration!!)
+            targetModeration?.takeIf { targetDeleted || targetSuspended }?.let { activeModeration ->
+                ModerationStatusPill(moderation = activeModeration)
             }
 
             FlowRow(
@@ -787,8 +789,9 @@ private fun ReportModerationCard(
                     }
                 }
                 if (canModerateTarget && !targetDeleted) {
+                    val moderatableUid = targetUid.orEmpty()
                     Button(
-                        onClick = { onSuspendClick(targetUid!!, targetDisplayName, targetUsername) },
+                        onClick = { onSuspendClick(moderatableUid, targetDisplayName, targetUsername) },
                         enabled = !isBusy,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
                         shape = RoundedCornerShape(12.dp),
@@ -800,8 +803,9 @@ private fun ReportModerationCard(
                     }
                 }
                 if (canModerateTarget && (targetSuspended || (targetDeleted && !isAppeal))) {
+                    val moderatableUid = targetUid.orEmpty()
                     OutlinedButton(
-                        onClick = { onLiftSuspension(targetUid!!) },
+                        onClick = { onLiftSuspension(moderatableUid) },
                         enabled = !isBusy,
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -815,8 +819,9 @@ private fun ReportModerationCard(
                     }
                 }
                 if (canModerateTarget && !targetDeleted) {
+                    val moderatableUid = targetUid.orEmpty()
                     OutlinedButton(
-                        onClick = { onDeleteUserClick(targetUid!!, targetDisplayName, targetUsername) },
+                        onClick = { onDeleteUserClick(moderatableUid, targetDisplayName, targetUsername) },
                         enabled = !isBusy,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed),
                         border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.6f)),
@@ -980,8 +985,8 @@ private fun DirectoryUserModerationCard(
                     )
                 }
             }
-            if (isSuspended || isDeleted) {
-                ModerationStatusPill(moderation = moderation!!)
+            moderation?.takeIf { isSuspended || isDeleted }?.let { activeModeration ->
+                ModerationStatusPill(moderation = activeModeration)
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1073,6 +1078,7 @@ private fun SuspendUserByAdminDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
+        properties = imeAwareDialogProperties(),
         title = {
             Text(
                 text = "Erişim Engeli Ver",
@@ -1081,6 +1087,7 @@ private fun SuspendUserByAdminDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ImeDismissOnBackEffect()
                 Text(
                     text = "${target.displayName}" + (target.username?.let { " (@$it)" } ?: "") +
                         " hesabına uygulanacak erişim engeli süresini seçin:",
@@ -1142,6 +1149,7 @@ private fun DeleteAccountByAdminDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
+        properties = imeAwareDialogProperties(),
         title = {
             Text(
                 text = "Hesabı Kalıcı Olarak Sil",
@@ -1151,6 +1159,7 @@ private fun DeleteAccountByAdminDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ImeDismissOnBackEffect()
                 Text(
                     text = "${target.displayName}" + (target.username?.let { " (@$it)" } ?: "") +
                         " hesabını silmek üzeresiniz. Bu kullanıcı dizinden kaldırılacak ve uygulamaya erişimi kalıcı olarak kapatılacaktır.",

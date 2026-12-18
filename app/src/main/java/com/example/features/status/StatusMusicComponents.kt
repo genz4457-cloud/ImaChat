@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -71,6 +72,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,6 +96,8 @@ import com.example.core.model.MusicDisplayStyle
 import com.example.core.model.StatusMusicTrack
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GradientIconBadge
+import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.imeAwareModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
@@ -140,14 +144,23 @@ fun YouTubeMusicPickerSheet(
     var isLoading by remember { mutableStateOf(true) }
     var searchError by remember { mutableStateOf<String?>(null) }
 
-    // Currently selected track for clip start adjustment & preview
+    // Currently selected track for clip start adjustment, style, size & position
     var selectedTrack by remember { mutableStateOf(initialMusic) }
     var clipStartSec by remember { mutableIntStateOf(initialMusic?.startSec ?: 0) }
     var selectedDisplayStyle by remember {
         mutableStateOf(
             MusicDisplayStyle.entries.firstOrNull { it.name == initialMusic?.displayStyle }
-                ?: MusicDisplayStyle.GLASS_PILL
+                ?: MusicDisplayStyle.COMPACT_CHIP
         )
+    }
+    var selectedScale by remember {
+        mutableFloatStateOf(initialMusic?.scale?.toFloat()?.coerceIn(0.55f, 1.45f) ?: 0.85f)
+    }
+    var selectedOffsetX by remember {
+        mutableFloatStateOf(initialMusic?.offsetX?.toFloat()?.coerceIn(-0.42f, 0.42f) ?: 0f)
+    }
+    var selectedOffsetY by remember {
+        mutableFloatStateOf(initialMusic?.offsetY?.toFloat()?.coerceIn(-0.42f, 0.42f) ?: -0.30f)
     }
     var previewVideoId by remember { mutableStateOf(initialMusic?.videoId) }
     var isPreviewPlaying by remember { mutableStateOf(initialMusic != null) }
@@ -207,8 +220,10 @@ fun YouTubeMusicPickerSheet(
             onDismiss()
         },
         sheetState = sheetState,
+        properties = imeAwareModalSheetProperties(),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ImeDismissOnBackEffect()
         Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f).imePadding()) {
             // Hidden Audio-Only Engine (never renders any video UI)
             if (!previewVideoId.isNullOrBlank()) {
@@ -559,6 +574,79 @@ fun YouTubeMusicPickerSheet(
                                 onSelectStyle = { selectedDisplayStyle = it }
                             )
 
+                            if (selectedDisplayStyle != MusicDisplayStyle.HIDDEN) {
+                                // Compact size & placement controls
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Müzik Etiketi Boyutu",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "%${(selectedScale * 100).toInt()}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PurpleAccent
+                                        )
+                                    }
+                                    Slider(
+                                        value = selectedScale,
+                                        onValueChange = { selectedScale = it.coerceIn(0.55f, 1.45f) },
+                                        valueRange = 0.55f..1.45f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = PurpleAccent,
+                                            activeTrackColor = PurpleAccent
+                                        ),
+                                        modifier = Modifier.testTag("music_scale_slider")
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        listOf(
+                                            "Küçük" to 0.68f,
+                                            "Orta" to 0.85f,
+                                            "Büyük" to 1.15f
+                                        ).forEach { (label, targetScale) ->
+                                            FilterChip(
+                                                selected = kotlin.math.abs(selectedScale - targetScale) < 0.06f,
+                                                onClick = { selectedScale = targetScale },
+                                                label = { Text(label) }
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        listOf(
+                                            "Üst" to -0.30f,
+                                            "Orta" to 0.0f,
+                                            "Alt" to 0.28f
+                                        ).forEach { (label, targetY) ->
+                                            FilterChip(
+                                                selected = kotlin.math.abs(selectedOffsetY - targetY) < 0.08f,
+                                                onClick = {
+                                                    selectedOffsetX = 0f
+                                                    selectedOffsetY = targetY
+                                                },
+                                                label = { Text("Konum: $label") }
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Tuvalde parmağınla sürükleyip boyutlandırabilirsin",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -587,7 +675,10 @@ fun YouTubeMusicPickerSheet(
                                         onSelectMusic(
                                             chosen.copy(
                                                 startSec = safeStart,
-                                                displayStyle = selectedDisplayStyle.name
+                                                displayStyle = selectedDisplayStyle.name,
+                                                offsetX = selectedOffsetX.toDouble(),
+                                                offsetY = selectedOffsetY.toDouble(),
+                                                scale = selectedScale.toDouble()
                                             )
                                         )
                                         onDismiss()
@@ -766,6 +857,7 @@ fun MusicDisplayStyleSelector(
             MusicDisplayStyle.entries.forEach { style ->
                 val isSelected = selectedStyle == style
                 val icon = when (style) {
+                    MusicDisplayStyle.COMPACT_CHIP -> Icons.Rounded.GraphicEq
                     MusicDisplayStyle.GLASS_PILL -> Icons.Rounded.MusicNote
                     MusicDisplayStyle.ALBUM_CARD -> Icons.Rounded.Album
                     MusicDisplayStyle.MINIMAL_TEXT -> Icons.Rounded.Title
@@ -802,7 +894,7 @@ fun StatusMusicStickerOverlay(
     isPlaying: Boolean,
     isMuted: Boolean,
     showMuteToggle: Boolean,
-    displayStyle: MusicDisplayStyle = MusicDisplayStyle.GLASS_PILL,
+    displayStyle: MusicDisplayStyle = MusicDisplayStyle.COMPACT_CHIP,
     onToggleMute: () -> Unit = {},
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -810,15 +902,78 @@ fun StatusMusicStickerOverlay(
     if (displayStyle == MusicDisplayStyle.HIDDEN) return
 
     val clickModifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    val safeTitle = title.ifBlank { "Müzik" }
 
     when (displayStyle) {
+        MusicDisplayStyle.COMPACT_CHIP -> {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.56f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                modifier = modifier
+                    .widthIn(max = 195.dp)
+                    .then(clickModifier)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isPlaying && !isMuted) {
+                        AnimatedMusicEqualizer(tint = Turquoise)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = Turquoise,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = buildString {
+                            append(safeTitle)
+                            if (artist.isNotBlank()) {
+                                append(" • ")
+                                append(artist)
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (showMuteToggle) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        IconButton(
+                            onClick = onToggleMute,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .testTag("status_music_mute_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = if (isMuted) "Sesi Aç" else "Sesi Kapat",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         MusicDisplayStyle.MINIMAL_TEXT -> {
             Row(
                 modifier = modifier
+                    .widthIn(max = 220.dp)
                     .then(clickModifier)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.24f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.28f))
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (isPlaying && !isMuted) {
@@ -828,19 +983,19 @@ fun StatusMusicStickerOverlay(
                         imageVector = Icons.Rounded.MusicNote,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = buildString {
-                        append(title.ifBlank { "Müzik" })
+                        append(safeTitle)
                         if (artist.isNotBlank()) {
                             append(" • ")
                             append(artist)
                         }
                     },
-                    style = MaterialTheme.typography.labelLarge.copy(
+                    style = MaterialTheme.typography.labelMedium.copy(
                         shadow = Shadow(color = Color.Black.copy(alpha = 0.65f), blurRadius = 6f)
                     ),
                     fontWeight = FontWeight.SemiBold,
@@ -850,11 +1005,11 @@ fun StatusMusicStickerOverlay(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 if (showMuteToggle) {
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     IconButton(
                         onClick = onToggleMute,
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(26.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.16f))
                             .testTag("status_music_mute_toggle")
@@ -863,7 +1018,7 @@ fun StatusMusicStickerOverlay(
                             imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                             contentDescription = if (isMuted) "Sesi Aç" else "Sesi Kapat",
                             tint = Color.White,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
@@ -872,29 +1027,31 @@ fun StatusMusicStickerOverlay(
 
         MusicDisplayStyle.ALBUM_CARD -> {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = Color(0xFF121826).copy(alpha = 0.82f),
                 border = BorderStroke(
-                    width = 1.2.dp,
+                    width = 1.dp,
                     brush = Brush.linearGradient(listOf(PurpleAccent, Turquoise))
                 ),
-                modifier = modifier.then(clickModifier)
+                modifier = modifier
+                    .widthIn(max = 225.dp)
+                    .then(clickModifier)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(Brush.linearGradient(listOf(PurpleAccent, PrimaryBlue))),
                         contentAlignment = Alignment.Center
                     ) {
                         if (artworkUrl.isNotBlank()) {
                             AsyncImage(
                                 model = artworkUrl,
-                                contentDescription = title,
+                                contentDescription = safeTitle,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -903,7 +1060,7 @@ fun StatusMusicStickerOverlay(
                                 imageVector = Icons.Rounded.Album,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         Box(
@@ -918,22 +1075,21 @@ fun StatusMusicStickerOverlay(
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
 
                     Column(modifier = Modifier.weight(1f, fill = false)) {
                         Text(
-                            text = title.ifBlank { "Müzik" },
-                            style = MaterialTheme.typography.titleSmall,
+                            text = safeTitle,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         if (artist.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = artist,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = Turquoise,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -942,11 +1098,11 @@ fun StatusMusicStickerOverlay(
                     }
 
                     if (showMuteToggle) {
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         IconButton(
                             onClick = onToggleMute,
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.16f))
                                 .testTag("status_music_mute_toggle")
@@ -955,7 +1111,7 @@ fun StatusMusicStickerOverlay(
                                 imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                 contentDescription = if (isMuted) "Sesi Aç" else "Sesi Kapat",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -965,55 +1121,57 @@ fun StatusMusicStickerOverlay(
 
         MusicDisplayStyle.GLASS_PILL, MusicDisplayStyle.HIDDEN -> {
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(15.dp),
                 color = Color.Black.copy(alpha = 0.56f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                modifier = modifier.then(clickModifier)
+                modifier = modifier
+                    .widthIn(max = 220.dp)
+                    .then(clickModifier)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (artworkUrl.isNotBlank()) {
                         AsyncImage(
                             model = artworkUrl,
-                            contentDescription = title,
+                            contentDescription = safeTitle,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(9.dp))
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
                         )
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(9.dp))
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(Brush.linearGradient(listOf(PurpleAccent, PrimaryBlue, Turquoise))),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
 
                     Column(modifier = Modifier.weight(1f, fill = false)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (isPlaying && !isMuted) {
                                 AnimatedMusicEqualizer(tint = Turquoise)
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.MusicNote,
                                     contentDescription = null,
                                     tint = Color.White.copy(alpha = 0.9f),
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
                             }
                             Text(
-                                text = title.ifBlank { "Müzik" },
-                                style = MaterialTheme.typography.labelLarge,
+                                text = safeTitle,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                                 maxLines = 1,
@@ -1032,11 +1190,11 @@ fun StatusMusicStickerOverlay(
                     }
 
                     if (showMuteToggle) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         IconButton(
                             onClick = onToggleMute,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.16f))
                                 .testTag("status_music_mute_toggle")
@@ -1045,7 +1203,7 @@ fun StatusMusicStickerOverlay(
                                 imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                 contentDescription = if (isMuted) "Sesi Aç" else "Sesi Kapat",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }

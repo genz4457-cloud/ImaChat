@@ -1,6 +1,5 @@
 package com.example.features.settings
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +20,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Info
@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.SettingsSuggest
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,6 +65,7 @@ import com.example.core.i18n.AppStrings
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.UserAccount
 import com.example.ui.components.GradientIconBadge
+import com.example.ui.components.ImeAwareBackHandler
 import com.example.ui.components.LanguagePickerSheet
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
@@ -97,6 +99,10 @@ enum class SettingsCategory(
         icon = Icons.Rounded.Forum,
         gradientColors = listOf(Color(0xFF10B981), Turquoise)
     ),
+    SAVED(
+        icon = Icons.Rounded.Bookmarks,
+        gradientColors = listOf(Color(0xFFEC4899), PurpleAccent)
+    ),
     SECURITY(
         icon = Icons.Rounded.AdminPanelSettings,
         gradientColors = listOf(Color(0xFF6366F1), PurpleAccent)
@@ -116,6 +122,7 @@ enum class SettingsCategory(
         NOTIFICATIONS -> strings.catNotifications
         APPEARANCE -> strings.catAppearance
         CHAT -> strings.catChat
+        SAVED -> strings.catSaved
         SECURITY -> strings.catSecurity
         HELP -> strings.catHelp
         ABOUT -> strings.catAbout
@@ -127,6 +134,7 @@ enum class SettingsCategory(
         NOTIFICATIONS -> strings.catNotificationsSub
         APPEARANCE -> strings.catAppearanceSub
         CHAT -> strings.catChatSub
+        SAVED -> strings.catSavedSub
         SECURITY -> strings.catSecuritySub
         HELP -> strings.catHelpSub
         ABOUT -> strings.catAboutSub
@@ -141,12 +149,14 @@ fun SettingsMainScreen(
     onSelectCategory: (SettingsCategory) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSignOut: () -> Unit,
+    savedAccountsCount: Int = 1,
+    onOpenAccountSwitcher: (() -> Unit)? = null,
     onOpenAdminPanel: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (onBack != null) {
-        BackHandler { onBack() }
+        ImeAwareBackHandler { onBack() }
     }
     val strings = LocalAppStrings.current
     var showSignOutConfirm by remember { mutableStateOf(false) }
@@ -285,6 +295,49 @@ fun SettingsMainScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
+                }
+            }
+
+            if (onOpenAccountSwitcher != null) {
+                item(key = "account_switcher_entry") {
+                    Card(
+                        onClick = onOpenAccountSwitcher,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_account_switcher_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GradientIconBadge(
+                                icon = Icons.Rounded.SwapHoriz,
+                                gradientColors = listOf(PrimaryBlue, Turquoise),
+                                size = 44.dp,
+                                iconSize = 22.dp,
+                                cornerRadius = 14.dp
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Hesaplar ve Geçiş", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "$savedAccountsCount kayıtlı hesap • Hesap değiştir veya yeni hesap ekle",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 

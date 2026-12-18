@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Close
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MapsUgc
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -50,7 +52,6 @@ import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Unarchive
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -101,14 +102,18 @@ import com.example.core.model.ChatRoom
 import com.example.core.model.ChatType
 import com.example.core.model.PublicProfile
 import com.example.core.model.UiState
+import com.example.core.model.effectiveLastMessageText
 import com.example.core.util.DateFormatUtils
 import com.example.core.util.MediaUtils
+import com.example.features.status.StatusAuthorGroup
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ImaChatHeaderLogo
+import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.TonalActionIconButton
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
+import com.example.ui.components.imeAwareModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -125,10 +130,13 @@ fun ChatListScreen(
     myProfile: PublicProfile?,
     directoryProfiles: List<PublicProfile>,
     activeStatusAuthorUids: Set<String> = emptySet(),
+    partnerStatusGroups: Map<String, StatusAuthorGroup> = emptyMap(),
     unreadNotificationsCount: Int,
     onOpenChat: (String) -> Unit,
     onOpenUserProfile: (String) -> Unit,
+    onOpenPartnerStatus: (String) -> Unit = {},
     onOpenNotifications: () -> Unit,
+    onOpenGroupInviteLink: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -140,21 +148,9 @@ fun ChatListScreen(
     var showNewChatSheet by rememberSaveable { mutableStateOf(false) }
     var showNewGroupSheet by rememberSaveable { mutableStateOf(false) }
     var showEditSelfChatSheet by rememberSaveable { mutableStateOf(false) }
+    var showJoinByLinkDialog by rememberSaveable { mutableStateOf(false) }
 
-    val listContext = LocalContext.current
-    val todayKey = com.example.core.util.SpecialDayResolver.todayKey()
-    val todaySpecialDay = remember(todayKey) { com.example.core.util.SpecialDayResolver.resolveToday() }
-    var confettiTrigger by remember { mutableStateOf(0) }
-    LaunchedEffect(todayKey, todaySpecialDay?.kind) {
-        if (com.example.core.util.SpecialDayResolver.isCelebrationEffectDay(todaySpecialDay?.kind)) {
-            val prefs = listContext.getSharedPreferences("imachat_special_days", Context.MODE_PRIVATE)
-            val seenKey = "confetti_seen_$todayKey"
-            if (!prefs.getBoolean(seenKey, false)) {
-                prefs.edit().putBoolean(seenKey, true).apply()
-                confettiTrigger += 1
-            }
-        }
-    }
+    val todayKey = rememberTodaySpecialDayKey()
 
     Box(modifier = modifier.fillMaxSize()) {
     Scaffold(
@@ -167,6 +163,12 @@ fun ChatListScreen(
                     containerColor = MaterialTheme.colorScheme.background
                 ),
                 actions = {
+                    TonalActionIconButton(
+                        icon = Icons.Rounded.Link,
+                        contentDescription = "Bağlantı ile Gruba Katıl",
+                        onClick = { showJoinByLinkDialog = true },
+                        modifier = Modifier.testTag("join_group_link_button")
+                    )
                     TonalActionIconButton(
                         icon = Icons.Rounded.GroupAdd,
                         contentDescription = strings.newGroupTitle,
@@ -280,12 +282,8 @@ fun ChatListScreen(
                 .padding(innerPadding)
         ) {
             ChatSpecialDayBanner(
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp),
-                onCelebrateClick = {
-                    if (com.example.core.util.SpecialDayResolver.isCelebrationEffectDay(todaySpecialDay?.kind)) {
-                        confettiTrigger += 1
-                    }
-                }
+                dayKey = todayKey,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp)
             )
             OutlinedTextField(
                 value = searchQuery,
@@ -330,9 +328,10 @@ fun ChatListScreen(
                         val matchesArchiveTab = if (showArchived) isArchived else !isArchived
                         val title = resolveChatTitle(room, uid, directoryProfiles, strings.selfChatDefaultTitle)
                         val trimmedQuery = searchQuery.trim()
+                        val effectivePreview = room.effectiveLastMessageText(uid)
                         val matchesSearch = trimmedQuery.isEmpty() ||
                             title.contains(trimmedQuery, ignoreCase = true) ||
-                            room.lastMessageText.contains(trimmedQuery, ignoreCase = true)
+                            effectivePreview.contains(trimmedQuery, ignoreCase = true)
                         matchesArchiveTab && matchesSearch
                     }
 
@@ -380,19 +379,25 @@ fun ChatListScreen(
                             contentPadding = PaddingValues(top = 4.dp, bottom = 72.dp)
                         ) {
                             items(visibleRooms, key = { it.id }) { room ->
+                                val otherUid = if (room.chatType == ChatType.DIRECT.name && room.memberUids != listOf(uid)) {
+                                    room.memberUids.firstOrNull { it != uid }
+                                } else null
                                 ChatRoomRow(
                                     room = room,
                                     currentUid = uid,
                                     myProfile = myProfile,
                                     directoryProfiles = directoryProfiles,
                                     activeStatusAuthorUids = activeStatusAuthorUids,
+                                    partnerStatusGroup = otherUid?.let { partnerStatusGroups[it] },
                                     onClick = { onOpenChat(room.id) },
                                     onOpenUserProfile = onOpenUserProfile,
+                                    onOpenPartnerStatus = onOpenPartnerStatus,
                                     onEditSelfChat = { showEditSelfChatSheet = true },
                                     onTogglePin = { chatViewModel.togglePin(room) },
                                     onToggleArchive = { chatViewModel.toggleArchive(room) },
                                     onToggleMute = { chatViewModel.toggleMute(room) },
-                                    onDelete = { chatViewModel.hideChat(room.id) }
+                                    onDelete = { chatViewModel.hideChat(room.id) },
+                                    onRemoveLeftGroup = { chatViewModel.removeLeftGroupFromList(room) }
                                 )
                             }
                         }
@@ -400,14 +405,6 @@ fun ChatListScreen(
                 }
             }
         }
-    }
-    val celebrationKind = todaySpecialDay?.kind
-    if (celebrationKind != null && confettiTrigger > 0) {
-        SpecialDayConfettiOverlay(
-            kind = celebrationKind,
-            triggerKey = confettiTrigger,
-            onFinished = { confettiTrigger = 0 }
-        )
     }
     }
 
@@ -503,6 +500,16 @@ fun ChatListScreen(
             }
         )
     }
+
+    if (showJoinByLinkDialog) {
+        JoinGroupByLinkDialog(
+            onSubmit = { code ->
+                showJoinByLinkDialog = false
+                onOpenGroupInviteLink(code)
+            },
+            onDismiss = { showJoinByLinkDialog = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -513,18 +520,24 @@ private fun ChatRoomRow(
     myProfile: PublicProfile?,
     directoryProfiles: List<PublicProfile>,
     activeStatusAuthorUids: Set<String>,
+    partnerStatusGroup: StatusAuthorGroup? = null,
     onClick: () -> Unit,
     onOpenUserProfile: (String) -> Unit,
+    onOpenPartnerStatus: (String) -> Unit = {},
     onEditSelfChat: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
     onToggleMute: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onRemoveLeftGroup: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val haptics = LocalHapticFeedback.current
     var showMenu by remember { mutableStateOf(false) }
 
+    val isLeftGroup = room.chatType == ChatType.GROUP.name &&
+        currentUid !in room.memberUids &&
+        currentUid in room.leftMemberUids
     val isSelfChat = room.chatType == ChatType.DIRECT.name && room.memberUids == listOf(currentUid)
     val otherUid = if (isSelfChat) null else room.memberUids.firstOrNull { it != currentUid }
     val isMutualDirectChat = room.chatType == ChatType.DIRECT.name && !isSelfChat && otherUid != null
@@ -539,15 +552,28 @@ private fun ChatRoomRow(
         otherProfile?.username ?: (room.memberSummaries[otherUid]?.get("username") as? String)
     } else null
     val isOnline = isMutualDirectChat && (otherProfile?.onlineNow == true)
-    val partnerHasActiveStatus = isMutualDirectChat && otherUid != null && otherUid in activeStatusAuthorUids
+    val effectivePartnerGroup = if (isMutualDirectChat) partnerStatusGroup else null
+    val partnerHasUnseenStatus = effectivePartnerGroup?.hasUnseen == true ||
+        (effectivePartnerGroup == null && isMutualDirectChat && otherUid in activeStatusAuthorUids)
+    val partnerHasSeenStatus = effectivePartnerGroup != null && !effectivePartnerGroup.hasUnseen
     val isPinned = currentUid in room.pinnedByUids
     val isArchived = currentUid in room.archivedByUids
     val isMuted = currentUid in room.mutedByUids
-    val unreadCount = room.unreadCounts[currentUid] ?: 0L
+    val unreadCount = if (isLeftGroup) 0L else (room.unreadCounts[currentUid] ?: 0L)
     val othersTyping = room.typingUids.any { it != currentUid }
 
+    val onAvatarClick: (() -> Unit)? = when {
+        isMutualDirectChat && effectivePartnerGroup != null -> {
+            { onOpenPartnerStatus(otherUid) }
+        }
+        isMutualDirectChat -> {
+            { onOpenUserProfile(otherUid) }
+        }
+        isSelfChat -> onEditSelfChat
+        else -> null
+    }
     val onAvatarOrNameClick: (() -> Unit)? = when {
-        isMutualDirectChat && otherUid != null -> { { onOpenUserProfile(otherUid) } }
+        isMutualDirectChat -> { { onOpenUserProfile(otherUid) } }
         isSelfChat -> onEditSelfChat
         else -> null
     }
@@ -576,12 +602,13 @@ private fun ChatRoomRow(
                     displayName = title,
                     size = 64.dp,
                     isOnline = isOnline,
-                    hasUnseenStory = partnerHasActiveStatus,
+                    hasUnseenStory = partnerHasUnseenStatus,
+                    hasSeenStory = partnerHasSeenStatus,
                     modifier = Modifier
                         .clip(CircleShape)
                         .then(
-                            if (onAvatarOrNameClick != null) {
-                                Modifier.clickable(onClick = onAvatarOrNameClick)
+                            if (onAvatarClick != null) {
+                                Modifier.clickable(onClick = onAvatarClick)
                             } else Modifier
                         )
                         .testTag("chat_row_avatar_${room.id}")
@@ -654,19 +681,22 @@ private fun ChatRoomRow(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val effectivePreview = room.effectiveLastMessageText(currentUid)
                         Text(
                             text = when {
+                                isLeftGroup -> "Gruptan ayrıldınız • Salt okunur"
                                 othersTyping -> strings.typing
-                                room.lastMessageText.isNotBlank() -> room.lastMessageText
-                                else -> "..."
+                                effectivePreview.isNotBlank() -> effectivePreview
+                                else -> ""
                             },
                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.5.sp),
                             color = when {
+                                isLeftGroup -> MaterialTheme.colorScheme.onSurfaceVariant
                                 othersTyping -> Turquoise
                                 unreadCount > 0 -> MaterialTheme.colorScheme.onSurface
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            fontWeight = if (othersTyping || unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (!isLeftGroup && (othersTyping || unreadCount > 0)) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -697,26 +727,34 @@ private fun ChatRoomRow(
             expanded = showMenu,
             onDismissRequest = { showMenu = false }
         ) {
-            DropdownMenuItem(
-                text = { Text(if (isPinned) "Sabitlemeyi Kaldır" else "Sohbeti Sabitle") },
-                leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
-                onClick = { showMenu = false; onTogglePin() }
-            )
-            DropdownMenuItem(
-                text = { Text(if (isArchived) "Arşivden Çıkar" else strings.archived) },
-                leadingIcon = { Icon(if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, contentDescription = null) },
-                onClick = { showMenu = false; onToggleArchive() }
-            )
-            DropdownMenuItem(
-                text = { Text(if (isMuted) "Sesi Aç" else "Sessize Al") },
-                leadingIcon = { Icon(if (isMuted) Icons.Rounded.VolumeUp else Icons.Rounded.NotificationsOff, contentDescription = null) },
-                onClick = { showMenu = false; onToggleMute() }
-            )
-            DropdownMenuItem(
-                text = { Text(strings.delete, color = MaterialTheme.colorScheme.error) },
-                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                onClick = { showMenu = false; onDelete() }
-            )
+            if (isLeftGroup) {
+                DropdownMenuItem(
+                    text = { Text("Sohbeti Listeden Kaldır", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                    onClick = { showMenu = false; onRemoveLeftGroup() }
+                )
+            } else {
+                DropdownMenuItem(
+                    text = { Text(if (isPinned) "Sabitlemeyi Kaldır" else "Sohbeti Sabitle") },
+                    leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
+                    onClick = { showMenu = false; onTogglePin() }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (isArchived) "Arşivden Çıkar" else strings.archived) },
+                    leadingIcon = { Icon(if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, contentDescription = null) },
+                    onClick = { showMenu = false; onToggleArchive() }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (isMuted) "Sesi Aç" else "Sessize Al") },
+                    leadingIcon = { Icon(if (isMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.NotificationsOff, contentDescription = null) },
+                    onClick = { showMenu = false; onToggleMute() }
+                )
+                DropdownMenuItem(
+                    text = { Text(strings.delete, color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                    onClick = { showMenu = false; onDelete() }
+                )
+            }
         }
     }
 }
@@ -748,7 +786,11 @@ private fun NewDirectChatSheet(
             )
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = imeAwareModalSheetProperties()
+    ) {
+        ImeDismissOnBackEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -809,7 +851,7 @@ private fun NewDirectChatSheet(
                                         if (!myProfile?.username.isNullOrBlank()) {
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = "@${myProfile?.username}",
+                                                text = "@${myProfile.username}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -929,7 +971,11 @@ internal fun EditSelfChatSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = imeAwareModalSheetProperties()
+    ) {
+        ImeDismissOnBackEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1056,7 +1102,11 @@ private fun NewGroupChatSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = imeAwareModalSheetProperties()
+    ) {
+        ImeDismissOnBackEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

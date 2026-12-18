@@ -25,7 +25,7 @@ enum class AppLanguage(
 
 data class AppStrings(
     val appName: String = "İmaChat",
-    val splashTagline: String,
+    val splashTagline: String = "",
     // Bottom Tabs
     val tabChat: String,
     val tabStatus: String,
@@ -144,6 +144,8 @@ data class AppStrings(
     val catHelpSub: String,
     val catAbout: String,
     val catAboutSub: String,
+    val catSaved: String = "Kaydedilenler",
+    val catSavedSub: String = "Kaydettiğiniz gönderiler burada listelenir",
     val signOut: String,
     val signOutConfirm: String,
     val themeSelection: String,
@@ -260,7 +262,6 @@ val LocalAppStrings = compositionLocalOf { stringsForLanguage(AppLanguage.TR) }
 
 fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
     AppLanguage.TR -> AppStrings(
-        splashTagline = "Modern ve Güvenli Mesajlaşma",
         tabChat = "Sohbet",
         tabStatus = "Durum",
         tabProfile = "Profil",
@@ -371,6 +372,8 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
         catHelpSub = "Yardım merkezi, sorun bildir, gizlilik ve koşullar",
         catAbout = "Hakkında",
         catAboutSub = "İmaChat hakkında, sürüm ve geliştirici bilgileri",
+        catSaved = "Kaydedilenler",
+        catSavedSub = "Kaydettiğiniz profil gönderileri burada listelenir",
         signOut = "Çıkış Yap",
         signOutConfirm = "Hesabınızdan çıkış yapmak istediğinize emin misiniz?",
         themeSelection = "Tema Seçimi",
@@ -477,7 +480,6 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
     )
 
     AppLanguage.EN -> AppStrings(
-        splashTagline = "Modern & Secure Messaging",
         tabChat = "Chats",
         tabStatus = "Status",
         tabProfile = "Profile",
@@ -588,6 +590,8 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
         catHelpSub = "Help center, report an issue, privacy and terms",
         catAbout = "About",
         catAboutSub = "About İmaChat, version and developer info",
+        catSaved = "Saved",
+        catSavedSub = "Your saved profile posts",
         signOut = "Sign Out",
         signOutConfirm = "Are you sure you want to sign out?",
         themeSelection = "Theme",
@@ -694,7 +698,6 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
     )
 
     AppLanguage.KU -> AppStrings(
-        splashTagline = "Peyamên Nûjen û Ewle",
         tabChat = "Sohbet",
         tabStatus = "Rewş",
         tabProfile = "Profîl",
@@ -911,7 +914,6 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
     )
 
     AppLanguage.DE -> AppStrings(
-        splashTagline = "Modernes & Sicheres Messaging",
         tabChat = "Chats",
         tabStatus = "Status",
         tabProfile = "Profil",
@@ -1022,6 +1024,8 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
         catHelpSub = "Hilfe-Center, Problem melden & Richtlinien",
         catAbout = "Über İmaChat",
         catAboutSub = "Version und Entwicklerinformationen",
+        catSaved = "Gespeichert",
+        catSavedSub = "Deine gespeicherten Beiträge",
         signOut = "Abmelden",
         signOutConfirm = "Möchtest du dich wirklich abmelden?",
         themeSelection = "Design",
@@ -1239,6 +1243,8 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
         catHelpSub = "Centre d'aide et signalement",
         catAbout = "À propos",
         catAboutSub = "Version et équipe İmaChat",
+        catSaved = "Enregistrés",
+        catSavedSub = "Vos publications enregistrées",
         signOut = "Déconnexion",
         signOutConfirm = "Voulez-vous vraiment vous déconnecter ?",
         themeSelection = "Thème",
@@ -1456,6 +1462,8 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
         catHelpSub = "Centro de ayuda y reporte de problemas",
         catAbout = "Acerca de",
         catAboutSub = "Versión e información de İmaChat",
+        catSaved = "Guardados",
+        catSavedSub = "Publicaciones que guardaste",
         signOut = "Cerrar sesión",
         signOutConfirm = "¿Seguro que deseas cerrar sesión?",
         themeSelection = "Tema",
@@ -1673,6 +1681,8 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
         catHelpSub = "مركز المساعدة والإبلاغ عن مشكلة",
         catAbout = "حول",
         catAboutSub = "حول İmaChat والإصدار والمطورين",
+        catSaved = "المحفوظات",
+        catSavedSub = "المنشورات التي قمت بحفظها",
         signOut = "تسجيل الخروج",
         signOutConfirm = "هل أنت متأكد أنك تريد تسجيل الخروج؟",
         themeSelection = "اختيار السمة",

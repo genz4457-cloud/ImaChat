@@ -1,5 +1,6 @@
 package com.example.features.status
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.firebase.unwrapFirestoreMessage
@@ -25,12 +26,136 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+
+data class StatusAuthorGroup(
+    val authorUid: String,
+    val authorUsername: String,
+    val authorDisplayName: String,
+    val authorPhotoUrl: String,
+    val stories: List<StatusStory>,
+    val viewedCount: Int,
+    val unseenCount: Int,
+    val hasUnseen: Boolean,
+    val firstUnseenIndex: Int,
+    val latestCreatedAtMs: Long,
+    val isOwn: Boolean
+)
+
+fun canUserViewStatus(
+    story: StatusStory,
+    authorProfile: PublicProfile?,
+    currentUid: String,
+    myFollowingUids: Set<String>,
+    blockedUids: Set<String> = emptySet()
+): Boolean {
+    if (currentUid.isBlank()) return false
+    if (story.authorUid == currentUid) return true
+    if (story.authorUid in blockedUids) return false
+
+    val isFollowingAuthor = story.authorUid in myFollowingUids
+    // Gizli hesap: takip onayı olmayan kişiler durumları görüntüleyemez.
+    if (authorProfile?.privateAccount == true && !isFollowingAuthor) {
+        return false
+    }
+
+    return when (story.privacy) {
+        com.example.core.model.StatusPrivacy.FOLLOWERS.name -> isFollowingAuthor
+        com.example.core.model.StatusPrivacy.CLOSE_FRIENDS.name -> currentUid in story.audienceUids
+        com.example.core.model.StatusPrivacy.PUBLIC.name -> true
+        else -> story.visibilityPublic || currentUid in story.audienceUids
+    }
+}
+
+fun buildFeedAuthorStatusGroups(
+    stories: List<StatusStory>,
+    currentUid: String,
+    myFollowingUids: Set<String>,
+    profileByUid: Map<String, PublicProfile>,
+    blockedUids: Set<String>,
+    viewedIds: Set<String>
+): List<StatusAuthorGroup> {
+    val visibleFeedStories = stories.filter { story ->
+        val isOwn = story.authorUid == currentUid
+        val isFollowed = story.authorUid in myFollowingUids
+        (isOwn || isFollowed) && canUserViewStatus(
+            story = story,
+            authorProfile = profileByUid[story.authorUid],
+            currentUid = currentUid,
+            myFollowingUids = myFollowingUids,
+            blockedUids = blockedUids
+        )
+    }
+    return buildAuthorStatusGroups(visibleFeedStories, currentUid, viewedIds)
+}
+
+fun buildAuthorStatusGroupForUser(
+    stories: List<StatusStory>,
+    targetUid: String,
+    authorProfile: PublicProfile?,
+    currentUid: String,
+    myFollowingUids: Set<String>,
+    blockedUids: Set<String>,
+    viewedIds: Set<String>
+): StatusAuthorGroup? {
+    val visibleStories = stories.filter { story ->
+        story.authorUid == targetUid && canUserViewStatus(
+            story = story,
+            authorProfile = authorProfile,
+            currentUid = currentUid,
+            myFollowingUids = myFollowingUids,
+            blockedUids = blockedUids
+        )
+    }
+    return buildAuthorStatusGroups(visibleStories, currentUid, viewedIds).firstOrNull()
+}
+
+fun buildAuthorStatusGroups(
+    stories: List<StatusStory>,
+    currentUid: String,
+    viewedIds: Set<String>
+): List<StatusAuthorGroup> {
+    if (stories.isEmpty()) return emptyList()
+    return stories
+        .groupBy { it.authorUid }
+        .map { (authorUid, authorStories) ->
+            val orderedStories = authorStories.sortedWith(
+                compareBy<StatusStory> { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                    .thenBy { it.id }
+            )
+            val latest = orderedStories.maxByOrNull { it.createdAt?.toDate()?.time ?: 0L } ?: orderedStories.last()
+            val viewedCount = orderedStories.count { it.id in viewedIds }
+            val unseenCount = (orderedStories.size - viewedCount).coerceAtLeast(0)
+            val firstUnseenIdx = orderedStories.indexOfFirst { it.id !in viewedIds }.let { if (it >= 0) it else 0 }
+            StatusAuthorGroup(
+                authorUid = authorUid,
+                authorUsername = latest.authorUsername,
+                authorDisplayName = latest.authorDisplayName.ifBlank { latest.authorUsername },
+                authorPhotoUrl = latest.authorPhotoUrl,
+                stories = orderedStories,
+                viewedCount = viewedCount,
+                unseenCount = unseenCount,
+                hasUnseen = unseenCount > 0,
+                firstUnseenIndex = firstUnseenIdx,
+                latestCreatedAtMs = latest.createdAt?.toDate()?.time ?: 0L,
+                isOwn = authorUid == currentUid
+            )
+        }
+        .sortedWith(
+            compareByDescending<StatusAuthorGroup> { it.isOwn }
+                .thenByDescending { it.hasUnseen }
+                .thenByDescending { it.latestCreatedAtMs }
+        )
+}
 
 class StatusViewModel(
     private val repository: StatusRepository,
     val currentUserId: String
 ) : ViewModel() {
+
+    private val checkedRemoteViewIds = ConcurrentHashMap.newKeySet<String>()
 
     init {
         viewModelScope.launch {
@@ -52,6 +177,9 @@ class StatusViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    private val _viewedStatusIds = MutableStateFlow<Set<String>>(emptySet())
+    val viewedStatusIds: StateFlow<Set<String>> = _viewedStatusIds.asStateFlow()
+
     private val _feedback = MutableStateFlow<String?>(null)
     val feedback: StateFlow<String?> = _feedback.asStateFlow()
 
@@ -64,6 +192,55 @@ class StatusViewModel(
 
     fun clearFeedback() {
         _feedback.value = null
+    }
+
+    private fun seenPrefsName(): String = "imachat_status_seen_${currentUserId.ifBlank { "anon" }}"
+
+    fun syncViewedStates(context: Context, stories: List<StatusStory>) {
+        val prefs = context.applicationContext.getSharedPreferences(seenPrefsName(), Context.MODE_PRIVATE)
+        val cachedLocal = prefs.getStringSet("seen_ids", emptySet()).orEmpty()
+        val activeIds = stories.map { it.id }.toSet()
+        val prunedLocal = cachedLocal.filter { it in activeIds }.toSet()
+        if (prunedLocal.size != cachedLocal.size) {
+            prefs.edit().putStringSet("seen_ids", prunedLocal).apply()
+        }
+        if (prunedLocal.isNotEmpty()) {
+            _viewedStatusIds.update { it + prunedLocal }
+        }
+
+        val candidates = stories
+            .asSequence()
+            .filter { it.authorUid != currentUserId }
+            .map { it.id }
+            .filter { it !in _viewedStatusIds.value && checkedRemoteViewIds.add(it) }
+            .toList()
+        if (candidates.isEmpty()) return
+
+        viewModelScope.launch {
+            val remoteViewed = repository.fetchViewedStatusIds(currentUserId, candidates)
+            if (remoteViewed.isNotEmpty()) {
+                _viewedStatusIds.update { current ->
+                    val merged = current + remoteViewed
+                    prefs.edit().putStringSet("seen_ids", merged.filter { it in activeIds }.toSet()).apply()
+                    merged
+                }
+            }
+        }
+    }
+
+    fun markStatusViewed(context: Context?, story: StatusStory, viewer: PublicProfile?) {
+        _viewedStatusIds.update { current ->
+            val updated = current + story.id
+            if (context != null) {
+                val prefs = context.applicationContext.getSharedPreferences(seenPrefsName(), Context.MODE_PRIVATE)
+                val existing = prefs.getStringSet("seen_ids", emptySet()).orEmpty()
+                prefs.edit().putStringSet("seen_ids", existing + story.id).apply()
+            }
+            updated
+        }
+        if (viewer != null) {
+            viewModelScope.launch { repository.recordView(story, viewer) }
+        }
     }
 
     fun observeViews(statusId: String, authorUid: String) =
@@ -85,10 +262,11 @@ class StatusViewModel(
         textPosition: TextPositionOption,
         privacy: StatusPrivacy,
         followerUids: List<String>,
+        selectedAudienceUids: List<String> = emptyList(),
         textScale: Double = 1.0,
         textOffsetX: Double = 0.0,
         textOffsetY: Double = 0.0,
-        durationSec: Int = 10,
+        durationSec: Int = 30,
         music: StatusMusicTrack? = null,
         overlays: List<StatusOverlayItem> = emptyList(),
         pollQuestion: String = "",
@@ -104,6 +282,10 @@ class StatusViewModel(
             _feedback.value = "Durum içeriği boş olamaz."
             return
         }
+        if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isEmpty()) {
+            _feedback.value = "Seçili kişiler için en az 1 kişi seçmelisiniz."
+            return
+        }
         if (_isPublishing.value) return
         viewModelScope.launch {
             _isPublishing.value = true
@@ -111,6 +293,7 @@ class StatusViewModel(
                 repository.publishStatus(
                     author, StatusType.TEXT, text, null, fontSizeSp,
                     textColorHex, backgroundColorHex, textAlign, textPosition, privacy, followerUids,
+                    selectedAudienceUids = selectedAudienceUids,
                     textScale = textScale, textOffsetX = textOffsetX, textOffsetY = textOffsetY,
                     durationSec = durationSec.coerceIn(3, 30),
                     music = music,
@@ -140,6 +323,7 @@ class StatusViewModel(
         mediaUrl: String,
         privacy: StatusPrivacy,
         followerUids: List<String>,
+        selectedAudienceUids: List<String> = emptyList(),
         textColorHex: String = "#FFFFFF",
         backgroundColorHex: String = "#142D4E",
         fontSizeSp: Int = 22,
@@ -149,7 +333,7 @@ class StatusViewModel(
         textScale: Double = 1.0,
         textOffsetX: Double = 0.0,
         textOffsetY: Double = 0.0,
-        durationSec: Int = 10,
+        durationSec: Int = 30,
         music: StatusMusicTrack? = null,
         overlays: List<StatusOverlayItem> = emptyList(),
         pollQuestion: String = "",
@@ -160,6 +344,10 @@ class StatusViewModel(
         allowShare: Boolean = true,
         onSuccess: () -> Unit
     ) {
+        if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isEmpty()) {
+            _feedback.value = "Seçili kişiler için en az 1 kişi seçmelisiniz."
+            return
+        }
         if (_isPublishing.value) return
         val maxDuration = if (type == StatusType.VIDEO) 60 else 30
         viewModelScope.launch {
@@ -168,6 +356,7 @@ class StatusViewModel(
                 repository.publishStatus(
                     author, type, caption, mediaUrl, fontSizeSp,
                     textColorHex, backgroundColorHex, TextAlignOption.CENTER, TextPositionOption.CENTER, privacy, followerUids,
+                    selectedAudienceUids = selectedAudienceUids,
                     mediaScale = mediaScale, mediaOffsetX = mediaOffsetX, mediaOffsetY = mediaOffsetY,
                     textScale = textScale, textOffsetX = textOffsetX, textOffsetY = textOffsetY,
                     durationSec = durationSec.coerceIn(3, maxDuration),
@@ -192,7 +381,7 @@ class StatusViewModel(
     }
 
     fun recordView(story: StatusStory, viewer: PublicProfile) {
-        viewModelScope.launch { repository.recordView(story, viewer) }
+        markStatusViewed(null, story, viewer)
     }
 
     fun toggleLike(story: StatusStory, liker: PublicProfile) {
@@ -219,9 +408,15 @@ class StatusViewModel(
         }
     }
 
-    fun addComment(story: StatusStory, commenter: PublicProfile, text: String) {
+    fun addComment(
+        story: StatusStory,
+        commenter: PublicProfile,
+        text: String,
+        replyToUid: String? = null
+    ) {
         viewModelScope.launch {
-            repository.addComment(story, commenter, text)
+            repository.addComment(story, commenter, text, replyToUid)
+                .onSuccess { _feedback.value = "Yorum gönderildi." }
                 .onFailure { _feedback.value = it.message ?: "Yorum gönderilemedi." }
         }
     }

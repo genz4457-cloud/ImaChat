@@ -2,11 +2,15 @@ package com.example.features.update
 
 import android.content.Context
 import com.example.BuildConfig
+import com.google.firebase.Firebase
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.firestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
 import okhttp3.OkHttpClient
@@ -19,7 +23,8 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 class AppUpdateRepository(
-    private val manifestUrl: String = BuildConfig.UPDATE_MANIFEST_URL
+    private val manifestUrl: String = BuildConfig.UPDATE_MANIFEST_URL,
+    private val firestoreProvider: () -> FirebaseFirestore? = { runCatching { Firebase.firestore }.getOrNull() }
 ) {
     private val manifestClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -40,46 +45,89 @@ class AppUpdateRepository(
         currentVersionCode: Int = BuildConfig.VERSION_CODE
     ): Result<AppUpdateCheckResult> = withContext(Dispatchers.IO) {
         try {
-            if (!AppUpdateManifestParser.isHttpsUrl(manifestUrl)) {
-                return@withContext Result.failure(
-                    IllegalStateException("Güncelleme adresi henüz yapılandırılmamış veya geçerli bir HTTPS adresi değil.")
-                )
+            var manifestRemote: AppUpdateInfo? = null
+            var manifestError: Throwable? = null
+            if (AppUpdateManifestParser.isHttpsUrl(manifestUrl)) {
+                try {
+                    manifestRemote = fetchManifestFromHttps(manifestUrl)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    manifestError = e
+                }
             }
-            val cacheBustedUrl = if ('?' in manifestUrl) {
-                "$manifestUrl&t=${System.currentTimeMillis()}"
-            } else {
-                "$manifestUrl?t=${System.currentTimeMillis()}"
+            if (manifestRemote != null &&
+                AppUpdateManifestParser.isActionableUpdate(manifestRemote, currentVersionCode)
+            ) {
+                return@withContext Result.success(AppUpdateCheckResult.UpdateAvailable(manifestRemote))
             }
-            val request = Request.Builder()
-                .url(cacheBustedUrl)
-                .cacheControl(CacheControl.FORCE_NETWORK)
-                .header("Accept", "application/json")
-                .get()
-                .build()
 
-            manifestClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(
-                        IOException("Güncelleme sunucusu yanıt vermedi (HTTP ${response.code}).")
-                    )
-                }
-                val body = response.body?.string().orEmpty()
-                if (body.isBlank()) {
-                    return@withContext Result.failure(
-                        IOException("Sürüm bilgisi boş döndü.")
-                    )
-                }
-                val remote = AppUpdateManifestParser.parse(body)
-                if (AppUpdateManifestParser.isUpdateAvailable(remote, currentVersionCode)) {
-                    Result.success(AppUpdateCheckResult.UpdateAvailable(remote))
-                } else {
-                    Result.success(AppUpdateCheckResult.UpToDate(remote))
+            var firestoreChecked = false
+            var firestoreRemote: AppUpdateInfo? = null
+            var firestoreError: Throwable? = null
+            val db = firestoreProvider()
+            if (db != null) {
+                try {
+                    val snap = db.collection("app_config")
+                        .document("app_update")
+                        .get()
+                        .await()
+                    firestoreChecked = true
+                    if (snap.exists()) {
+                        firestoreRemote = AppUpdateManifestParser.parseFirestoreMap(snap.data.orEmpty())
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    firestoreError = e
                 }
             }
+
+            if (firestoreRemote != null &&
+                AppUpdateManifestParser.isActionableUpdate(firestoreRemote, currentVersionCode)
+            ) {
+                return@withContext Result.success(AppUpdateCheckResult.UpdateAvailable(firestoreRemote))
+            }
+
+            val latestRemote = listOfNotNull(manifestRemote, firestoreRemote)
+                .maxByOrNull { it.versionCode }
+            if (latestRemote != null || firestoreChecked) {
+                return@withContext Result.success(AppUpdateCheckResult.UpToDate(latestRemote))
+            }
+
+            val failure = manifestError ?: firestoreError ?: IllegalStateException(
+                "Güncelleme sunucusuna şu anda ulaşılamıyor."
+            )
+            Result.failure(failure)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    private fun fetchManifestFromHttps(url: String): AppUpdateInfo {
+        val cacheBustedUrl = if ('?' in url) {
+            "$url&t=${System.currentTimeMillis()}"
+        } else {
+            "$url?t=${System.currentTimeMillis()}"
+        }
+        val request = Request.Builder()
+            .url(cacheBustedUrl)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        manifestClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Güncelleme sunucusu yanıt vermedi (HTTP ${response.code}).")
+            }
+            val body = response.body?.string().orEmpty()
+            if (body.isBlank()) {
+                throw IOException("Sürüm bilgisi boş döndü.")
+            }
+            return AppUpdateManifestParser.parse(body)
         }
     }
 

@@ -11,12 +11,16 @@ import kotlinx.coroutines.launch
 data class AuthUiState(
     val isLoading: Boolean = false,
     val loadingDemoUsername: String? = null,
+    val switchingAccountUid: String? = null,
+    val passwordPromptTarget: SavedAccountEntry? = null,
+    val passwordPromptReason: String? = null,
     val errorMessage: String? = null,
     val infoMessage: String? = null
 )
 
 class AuthViewModel(
-    private val repository: AuthRepository
+    private val repository: AuthRepository,
+    private val multiAccountManager: MultiAccountManager? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AuthUiState())
@@ -24,6 +28,64 @@ class AuthViewModel(
 
     fun clearMessages() {
         _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
+    }
+
+    fun setInfoMessage(message: String) {
+        _uiState.update { it.copy(infoMessage = message, errorMessage = null) }
+    }
+
+    fun dismissPasswordPrompt() {
+        _uiState.update { it.copy(passwordPromptTarget = null, passwordPromptReason = null) }
+    }
+
+    fun removeSavedAccount(uid: String) {
+        multiAccountManager?.removeAccount(uid)
+    }
+
+    fun switchToSavedAccount(entry: SavedAccountEntry, suppliedPassword: String? = null) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    switchingAccountUid = entry.uid,
+                    errorMessage = null,
+                    infoMessage = null
+                )
+            }
+            val result = repository.switchToSavedAccount(entry, suppliedPassword)
+            result.onSuccess { outcome ->
+                when (outcome) {
+                    SwitchAccountOutcome.Switched -> {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                switchingAccountUid = null,
+                                passwordPromptTarget = null,
+                                passwordPromptReason = null
+                            )
+                        }
+                    }
+                    is SwitchAccountOutcome.NeedsPassword -> {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                switchingAccountUid = null,
+                                passwordPromptTarget = outcome.entry,
+                                passwordPromptReason = outcome.reason
+                            )
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        switchingAccountUid = null,
+                        errorMessage = err.message ?: "Hesaba giriş yapılamadı."
+                    )
+                }
+            }
+        }
     }
 
     fun login(identifier: String, password: String) {

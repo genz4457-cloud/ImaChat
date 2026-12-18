@@ -136,6 +136,7 @@ fun ChatMessageInfoSheet(
         message.messageType == MessageType.GIF.name -> "🎞️ GIF"
         message.messageType == MessageType.STATUS_SHARE.name -> "📖 Paylaşılan durum"
         message.messageType == MessageType.STATUS_REPLY.name -> "💬 Durum yanıtı"
+        message.messageType == MessageType.POST_SHARE.name -> "🖼️ Paylaşılan gönderi"
         else -> "Mesaj"
     }
 

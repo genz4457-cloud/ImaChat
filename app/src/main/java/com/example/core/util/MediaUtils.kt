@@ -1,5 +1,6 @@
 package com.example.core.util
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -8,20 +9,43 @@ import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.LruCache
 import com.google.firebase.Timestamp
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+data class GalleryMediaSpec(
+    val displayName: String,
+    val mimeType: String,
+    val extension: String
+)
 
 object MediaUtils {
+
+    private val galleryHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
 
     fun compressImageUriToDataUrl(
         context: Context,
@@ -431,6 +455,236 @@ object MediaUtils {
             null
         }
     }
+
+    fun parseDataUrlHeaderAndPayload(mediaUrl: String): Pair<String?, String>? {
+        val trimmed = mediaUrl.trim()
+        if (!trimmed.startsWith("data:", ignoreCase = true)) return null
+        val commaIndex = trimmed.indexOf(',')
+        if (commaIndex <= 5 || commaIndex >= trimmed.length - 1) return null
+        val header = trimmed.substring(5, commaIndex)
+        val mime = header.substringBefore(';').trim().lowercase(Locale.ROOT).takeIf { it.contains('/') }
+        val payload = trimmed.substring(commaIndex + 1).trim()
+        return if (payload.isEmpty()) null else mime to payload
+    }
+
+    fun resolveGalleryMediaSpec(
+        mediaUrl: String,
+        isVideo: Boolean,
+        suggestedName: String = "",
+        headerContentType: String? = null,
+        nowMillis: Long = System.currentTimeMillis()
+    ): GalleryMediaSpec {
+        val dataMime = parseDataUrlHeaderAndPayload(mediaUrl)?.first
+        val cleanContentType = headerContentType
+            ?.substringBefore(';')
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf { it.startsWith("image/") || it.startsWith("video/") }
+
+        val urlExtension = mediaUrl
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringAfterLast('/', "")
+            .substringAfterLast('.', "")
+            .lowercase(Locale.ROOT)
+            .takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
+
+        val nameExtension = suggestedName
+            .trim()
+            .substringAfterLast('.', "")
+            .lowercase(Locale.ROOT)
+            .takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
+
+        val mimeFromExt = when (nameExtension ?: urlExtension) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "mp4", "m4v" -> "video/mp4"
+            "mov" -> "video/quicktime"
+            "webm" -> "video/webm"
+            "mkv" -> "video/x-matroska"
+            else -> null
+        }
+
+        val mimeType = when {
+            dataMime != null -> dataMime
+            cleanContentType != null -> cleanContentType
+            mimeFromExt != null -> mimeFromExt
+            isVideo -> "video/mp4"
+            else -> "image/jpeg"
+        }
+
+        val extension = when (mimeType) {
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            "image/jpeg", "image/jpg" -> "jpg"
+            "video/webm" -> "webm"
+            "video/quicktime" -> "mov"
+            "video/x-matroska" -> "mkv"
+            "video/mp4" -> "mp4"
+            else -> if (isVideo) "mp4" else "jpg"
+        }
+
+        val baseRaw = suggestedName
+            .trim()
+            .substringBeforeLast('.')
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .trim('_')
+        val prefix = if (isVideo) "ImaChat_Video" else "ImaChat_Foto"
+        val baseName = if (baseRaw.isNotBlank()) baseRaw.take(48) else "${prefix}_$nowMillis"
+        return GalleryMediaSpec(
+            displayName = "$baseName.$extension",
+            mimeType = mimeType,
+            extension = extension
+        )
+    }
+
+    fun saveChatMediaToGallery(
+        context: Context,
+        mediaUrl: String,
+        isVideo: Boolean,
+        suggestedName: String = ""
+    ): Result<String> {
+        val trimmed = mediaUrl.trim()
+        if (trimmed.isBlank()) {
+            return Result.failure(IllegalArgumentException("İndirilecek medya bulunamadı."))
+        }
+        return try {
+            var httpResponse: okhttp3.Response? = null
+            var headerContentType: String? = null
+            val inputStream: InputStream = when {
+                trimmed.startsWith("data:", ignoreCase = true) -> {
+                    val (_, payload) = parseDataUrlHeaderAndPayload(trimmed)
+                        ?: return Result.failure(IllegalArgumentException("Medya verisi geçersiz."))
+                    val bytes = Base64.decode(payload, Base64.DEFAULT)
+                    if (bytes.isEmpty()) {
+                        return Result.failure(IllegalStateException("Medya verisi boş."))
+                    }
+                    ByteArrayInputStream(bytes)
+                }
+                trimmed.startsWith("http://", ignoreCase = true) ||
+                    trimmed.startsWith("https://", ignoreCase = true) -> {
+                    val request = Request.Builder().url(trimmed).build()
+                    val response = galleryHttpClient.newCall(request).execute()
+                    if (!response.isSuccessful) {
+                        response.close()
+                        return Result.failure(IllegalStateException("Medya indirilemedi (${response.code})."))
+                    }
+                    val body = response.body
+                    if (body == null) {
+                        response.close()
+                        return Result.failure(IllegalStateException("Medya içeriği boş."))
+                    }
+                    headerContentType = response.header("Content-Type")
+                    httpResponse = response
+                    body.byteStream()
+                }
+                trimmed.startsWith("file://", ignoreCase = true) -> {
+                    val path = Uri.parse(trimmed).path
+                        ?: return Result.failure(IllegalArgumentException("Dosya yolu okunamadı."))
+                    val file = File(path)
+                    if (!file.exists()) {
+                        return Result.failure(IllegalStateException("Medya dosyası cihazda bulunamadı."))
+                    }
+                    FileInputStream(file)
+                }
+                trimmed.startsWith("/") -> {
+                    val file = File(trimmed)
+                    if (!file.exists()) {
+                        return Result.failure(IllegalStateException("Medya dosyası cihazda bulunamadı."))
+                    }
+                    FileInputStream(file)
+                }
+                trimmed.startsWith("content://", ignoreCase = true) -> {
+                    val uri = Uri.parse(trimmed)
+                    headerContentType = context.contentResolver.getType(uri)
+                    context.contentResolver.openInputStream(uri)
+                        ?: return Result.failure(IllegalStateException("Medya içeriği açılamadı."))
+                }
+                else -> {
+                    return Result.failure(IllegalArgumentException("Desteklenmeyen medya adresi."))
+                }
+            }
+
+            val spec = resolveGalleryMediaSpec(
+                mediaUrl = trimmed,
+                isVideo = isVideo,
+                suggestedName = suggestedName,
+                headerContentType = headerContentType
+            )
+
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = context.contentResolver
+                    val collection = if (isVideo) {
+                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    } else {
+                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    }
+                    val relativeDir = if (isVideo) {
+                        "${Environment.DIRECTORY_MOVIES}/İmaChat"
+                    } else {
+                        "${Environment.DIRECTORY_PICTURES}/İmaChat"
+                    }
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, spec.displayName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, spec.mimeType)
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir)
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                    val itemUri = resolver.insert(collection, values)
+                        ?: return Result.failure(IllegalStateException("Galeri kaydı oluşturulamadı."))
+                    try {
+                        val copiedBytes = inputStream.use { input ->
+                            resolver.openOutputStream(itemUri)?.use { output ->
+                                input.copyTo(output)
+                            } ?: throw IllegalStateException("Galeriye yazılamadı.")
+                        }
+                        if (copiedBytes <= 0L) {
+                            throw IllegalStateException("Boş medya dosyası kaydedilemedi.")
+                        }
+                        val doneValues = ContentValues().apply {
+                            put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        }
+                        resolver.update(itemUri, doneValues, null, null)
+                        Result.success(spec.displayName)
+                    } catch (e: Throwable) {
+                        runCatching { resolver.delete(itemUri, null, null) }
+                        throw e
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val rootDir = Environment.getExternalStoragePublicDirectory(
+                        if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                    )
+                    val targetDir = File(rootDir, "İmaChat").apply { mkdirs() }
+                    val targetFile = File(targetDir, spec.displayName)
+                    val copiedBytes = inputStream.use { input ->
+                        targetFile.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    if (copiedBytes <= 0L) {
+                        targetFile.delete()
+                        return Result.failure(IllegalStateException("Boş medya dosyası kaydedilemedi."))
+                    }
+                    MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(targetFile.absolutePath),
+                        arrayOf(spec.mimeType),
+                        null
+                    )
+                    Result.success(spec.displayName)
+                }
+            } finally {
+                runCatching { httpResponse?.close() }
+            }
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
+    }
 }
 
 class VoiceRecorderHelper(private val context: Context) {
@@ -557,7 +811,7 @@ class VoicePlayerHelper(private val context: Context) {
 }
 
 object DateFormatUtils {
-    private val trLocale = Locale("tr", "TR")
+    private val trLocale = Locale.forLanguageTag("tr-TR")
     private val timeFmt = SimpleDateFormat("HH:mm", trLocale)
     private val dayFmt = SimpleDateFormat("d MMM", trLocale)
     private val fullDateFmt = SimpleDateFormat("d MMMM yyyy", trLocale)

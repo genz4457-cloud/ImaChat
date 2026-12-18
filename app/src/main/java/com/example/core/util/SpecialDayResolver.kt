@@ -9,8 +9,8 @@ enum class SpecialDayKind {
     NATIONAL,
     MEMORIAL,
     RELIGIOUS,
-    NEW_YEAR,
-    ANNIVERSARY
+    SPECIAL,
+    NEW_YEAR
 }
 
 data class SpecialDayGreeting(
@@ -98,18 +98,33 @@ object SpecialDayResolver {
         val monthDay = String.format(Locale.US, "%02d-%02d", month1to12, dayOfMonth)
         val fullDate = String.format(Locale.US, "%04d-%02d-%02d", year, month1to12, dayOfMonth)
 
-        val fixedEvent: SpecialDayGreeting? = when (monthDay) {
-            "01-01" -> SpecialDayGreeting("❄️ Mutlu Yıllar! $year Yılı Sağlık, Huzur ve Mutluluk Getirsin", SpecialDayKind.NEW_YEAR)
-            "03-09" -> SpecialDayGreeting("🎂 9 Mart — İmaChat Kuruluş Yıl Dönümü Kutlu Olsun!", SpecialDayKind.ANNIVERSARY)
-            "03-18" -> SpecialDayGreeting("🇹🇷 18 Mart Çanakkale Zaferi ve Şehitleri Anma Günü", SpecialDayKind.MEMORIAL)
-            "04-23" -> SpecialDayGreeting("🇹🇷 23 Nisan Ulusal Egemenlik ve Çocuk Bayramı Kutlu Olsun", SpecialDayKind.NATIONAL)
-            "05-01" -> SpecialDayGreeting("🌸 1 Mayıs Emek ve Dayanışma Günü Kutlu Olsun", SpecialDayKind.NATIONAL)
-            "05-19" -> SpecialDayGreeting("🇹🇷 19 Mayıs Atatürk'ü Anma, Gençlik ve Spor Bayramı Kutlu Olsun", SpecialDayKind.NATIONAL)
-            "07-15" -> SpecialDayGreeting("🇹🇷 15 Temmuz Demokrasi ve Millî Birlik Günü", SpecialDayKind.MEMORIAL)
-            "08-30" -> SpecialDayGreeting("🇹🇷 30 Ağustos Zafer Bayramı Kutlu Olsun", SpecialDayKind.NATIONAL)
-            "10-29" -> SpecialDayGreeting("🇹🇷 29 Ekim Cumhuriyet Bayramı Kutlu Olsun", SpecialDayKind.NATIONAL)
-            "11-10" -> SpecialDayGreeting("🖤 10 Kasım — Atatürk'ü Saygı ve Özlemle Anıyoruz", SpecialDayKind.MEMORIAL)
-            "11-24" -> SpecialDayGreeting("📚 24 Kasım Öğretmenler Günü Kutlu Olsun", SpecialDayKind.NATIONAL)
+        val fixedOrMovableEvent: SpecialDayGreeting? = when {
+            isNewYearSnowThemeDate(month1to12, dayOfMonth) ->
+                SpecialDayGreeting("🎄 Mutlu Yıllar!", SpecialDayKind.NEW_YEAR)
+            monthDay == "03-08" ->
+                SpecialDayGreeting("💐 8 Mart Dünya Kadınlar Günü Kutlu Olsun", SpecialDayKind.SPECIAL)
+            monthDay == "03-18" ->
+                SpecialDayGreeting("🇹🇷 18 Mart Çanakkale Zaferi ve Şehitleri Anma Günü", SpecialDayKind.MEMORIAL)
+            monthDay == "04-23" ->
+                SpecialDayGreeting("🇹🇷 23 Nisan Ulusal Egemenlik ve Çocuk Bayramı Kutlu Olsun", SpecialDayKind.NATIONAL)
+            monthDay == "05-01" ->
+                SpecialDayGreeting("🌸 1 Mayıs Emek ve Dayanışma Günü Kutlu Olsun", SpecialDayKind.NATIONAL)
+            isMothersDay(year, month1to12, dayOfMonth) ->
+                SpecialDayGreeting("💐 Anneler Günü Kutlu Olsun", SpecialDayKind.SPECIAL)
+            monthDay == "05-19" ->
+                SpecialDayGreeting("🇹🇷 19 Mayıs Atatürk'ü Anma, Gençlik ve Spor Bayramı Kutlu Olsun", SpecialDayKind.NATIONAL)
+            isFathersDay(year, month1to12, dayOfMonth) ->
+                SpecialDayGreeting("💙 Babalar Günü Kutlu Olsun", SpecialDayKind.SPECIAL)
+            monthDay == "07-15" ->
+                SpecialDayGreeting("🇹🇷 15 Temmuz Demokrasi ve Millî Birlik Günü", SpecialDayKind.MEMORIAL)
+            monthDay == "08-30" ->
+                SpecialDayGreeting("🇹🇷 30 Ağustos Zafer Bayramı Kutlu Olsun", SpecialDayKind.NATIONAL)
+            monthDay == "10-29" ->
+                SpecialDayGreeting("🇹🇷 29 Ekim Cumhuriyet Bayramı Kutlu Olsun", SpecialDayKind.NATIONAL)
+            monthDay == "11-10" ->
+                SpecialDayGreeting("🖤 10 Kasım — Atatürk'ü Saygı ve Özlemle Anıyoruz", SpecialDayKind.MEMORIAL)
+            monthDay == "11-19" ->
+                SpecialDayGreeting("🌟 19 Kasım Dünya Erkekler Günü Kutlu Olsun", SpecialDayKind.SPECIAL)
             else -> null
         }
 
@@ -120,21 +135,36 @@ object SpecialDayResolver {
         }
 
         return when {
-            fixedEvent != null && religiousMsg != null -> SpecialDayGreeting(
-                message = "${fixedEvent.message} • $religiousMsg",
-                kind = fixedEvent.kind
+            fixedOrMovableEvent != null && religiousMsg != null -> SpecialDayGreeting(
+                message = "${fixedOrMovableEvent.message} • $religiousMsg",
+                kind = fixedOrMovableEvent.kind
             )
-            fixedEvent != null -> fixedEvent
+            fixedOrMovableEvent != null -> fixedOrMovableEvent
             religiousMsg != null -> SpecialDayGreeting(religiousMsg, SpecialDayKind.RELIGIOUS)
             else -> null
         }
     }
 
-    fun isCelebrationEffectDay(kind: SpecialDayKind?): Boolean =
-        kind == SpecialDayKind.NEW_YEAR || kind == SpecialDayKind.ANNIVERSARY
+    /** Second Sunday of May */
+    private fun isMothersDay(year: Int, month1to12: Int, dayOfMonth: Int): Boolean {
+        if (month1to12 != 5 || dayOfMonth !in 8..14) return false
+        val cal = Calendar.getInstance().apply {
+            set(year, Calendar.MAY, dayOfMonth, 12, 0, 0)
+        }
+        return cal.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
+    }
+
+    /** Third Sunday of June */
+    private fun isFathersDay(year: Int, month1to12: Int, dayOfMonth: Int): Boolean {
+        if (month1to12 != 6 || dayOfMonth !in 15..21) return false
+        val cal = Calendar.getInstance().apply {
+            set(year, Calendar.JUNE, dayOfMonth, 12, 0, 0)
+        }
+        return cal.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
+    }
 
     fun isNewYearSnowThemeDate(month1to12: Int, dayOfMonth: Int): Boolean =
-        month1to12 == 1 && dayOfMonth == 1
+        (month1to12 == 12 && dayOfMonth == 31) || (month1to12 == 1 && dayOfMonth == 1)
 
     fun isTodayNewYearSnowTheme(): Boolean {
         val cal = Calendar.getInstance()
@@ -145,11 +175,11 @@ object SpecialDayResolver {
     }
 
     fun headerBadgeLabel(year: Int, month1to12: Int, dayOfMonth: Int): Pair<String, SpecialDayKind>? {
-        val monthDay = String.format(Locale.US, "%02d-%02d", month1to12, dayOfMonth)
-        return when (monthDay) {
-            "01-01" -> "✨ $year" to SpecialDayKind.NEW_YEAR
-            "03-09" -> "🎂 9 Mart" to SpecialDayKind.ANNIVERSARY
-            else -> null
+        return if (isNewYearSnowThemeDate(month1to12, dayOfMonth)) {
+            val displayYear = if (month1to12 == 12) year + 1 else year
+            "🎄 $displayYear" to SpecialDayKind.NEW_YEAR
+        } else {
+            null
         }
     }
 
@@ -180,6 +210,18 @@ object SpecialDayResolver {
             cal.get(Calendar.MONTH) + 1,
             cal.get(Calendar.DAY_OF_MONTH)
         )
+    }
+
+    fun millisUntilNextMidnight(): Long {
+        val now = Calendar.getInstance()
+        val nextMidnight = (now.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 50)
+        }
+        return (nextMidnight.timeInMillis - now.timeInMillis).coerceAtLeast(1_000L)
     }
 
     private fun resolveHijriFallback(year: Int, month1to12: Int, dayOfMonth: Int): String? {

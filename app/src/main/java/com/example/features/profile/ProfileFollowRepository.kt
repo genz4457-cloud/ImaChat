@@ -7,16 +7,21 @@ import com.example.core.model.FollowRelation
 import com.example.core.model.FollowRequest
 import com.example.core.model.FollowRequestStatus
 import com.example.core.model.NotificationType
+import com.example.core.model.PostComment
+import com.example.core.model.PostLike
 import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
+import com.example.core.model.SavedPostItem
 import com.example.core.model.UserAccount
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -121,11 +126,77 @@ class ProfileFollowRepository(
         }
     }
 
+    fun observePostById(postId: String): Flow<ProfilePost?> {
+        if (postId.isBlank()) return flowOf(null)
+        return db.collection("posts").document(postId)
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) null
+                else snap.toObject(ProfilePost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(null)
+            }
+    }
+
+    suspend fun fetchPostById(postId: String): ProfilePost? {
+        val clean = postId.trim()
+        if (clean.isEmpty()) return null
+        return try {
+            val snap = db.collection("posts").document(clean).get().await()
+            if (!snap.exists()) null
+            else snap.toObject(ProfilePost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun observePostLikes(postId: String): Flow<List<PostLike>> {
+        if (postId.isBlank()) return flowOf(emptyList())
+        return db.collection("posts").document(postId).collection("likes")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(PostLike::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+            }
+    }
+
+    fun observePostComments(postId: String): Flow<List<PostComment>> {
+        if (postId.isBlank()) return flowOf(emptyList())
+        return db.collection("posts").document(postId).collection("comments")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(PostComment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+            }
+    }
+
+    fun observeSavedPosts(uid: String): Flow<List<SavedPostItem>> {
+        if (uid.isBlank()) return flowOf(emptyList())
+        return db.collection("users").document(uid).collection("saved_posts")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(SavedPostItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.savedAt?.seconds ?: Long.MAX_VALUE }
+            }
+    }
+
     suspend fun createPost(
         author: PublicProfile,
         title: String,
         description: String,
-        imageUrls: List<String>
+        imageUrls: List<String>,
+        hideLikeCount: Boolean = false,
+        hideCommentCount: Boolean = false,
+        hideShareCount: Boolean = false,
+        allowComments: Boolean = true,
+        allowShare: Boolean = true
     ): Result<String> {
         val uid = requireUid()
         val cleanImages = imageUrls.filter { it.isNotBlank() }.take(6)
@@ -143,14 +214,22 @@ class ProfileFollowRepository(
             val audience = (listOf(uid) + followerUids).distinct().take(200)
             val payload = mapOf(
                 "authorUid" to uid,
-                "authorUsername" to author.username.ifBlank { "kullanici" },
-                "authorDisplayName" to author.displayName.ifBlank { author.username.ifBlank { "Kullanıcı" } },
-                "authorPhotoUrl" to author.photoUrl,
+                "authorUsername" to author.username.ifBlank { "kullanici" }.take(60),
+                "authorDisplayName" to author.displayName.ifBlank { author.username.ifBlank { "Kullanıcı" } }.take(60),
+                "authorPhotoUrl" to author.photoUrl.takeIf { it.length <= 350000 }.orEmpty(),
                 "title" to title.trim().take(140),
                 "description" to description.trim().take(1000),
                 "imageUrls" to cleanImages,
                 "visibilityPublic" to !author.privateAccount,
                 "audienceUids" to audience,
+                "likesCount" to 0L,
+                "commentsCount" to 0L,
+                "sharesCount" to 0L,
+                "hideLikeCount" to hideLikeCount,
+                "hideCommentCount" to hideCommentCount,
+                "hideShareCount" to hideShareCount,
+                "allowComments" to allowComments,
+                "allowShare" to allowShare,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -168,7 +247,12 @@ class ProfileFollowRepository(
         postId: String,
         title: String,
         description: String,
-        imageUrls: List<String>
+        imageUrls: List<String>,
+        hideLikeCount: Boolean? = null,
+        hideCommentCount: Boolean? = null,
+        hideShareCount: Boolean? = null,
+        allowComments: Boolean? = null,
+        allowShare: Boolean? = null
     ): Result<Unit> {
         val cleanImages = imageUrls.filter { it.isNotBlank() }.take(6)
         if (cleanImages.isEmpty()) {
@@ -177,11 +261,45 @@ class ProfileFollowRepository(
         val path = "posts/$postId"
         return try {
             requireUid()
+            val updates = mutableMapOf<String, Any>(
+                "title" to title.trim().take(140),
+                "description" to description.trim().take(1000),
+                "imageUrls" to cleanImages,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (hideLikeCount != null) updates["hideLikeCount"] = hideLikeCount
+            if (hideCommentCount != null) updates["hideCommentCount"] = hideCommentCount
+            if (hideShareCount != null) updates["hideShareCount"] = hideShareCount
+            if (allowComments != null) updates["allowComments"] = allowComments
+            if (allowShare != null) updates["allowShare"] = allowShare
+            db.document(path).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePostControls(
+        postId: String,
+        hideLikeCount: Boolean,
+        hideCommentCount: Boolean,
+        hideShareCount: Boolean,
+        allowComments: Boolean,
+        allowShare: Boolean
+    ): Result<Unit> {
+        val path = "posts/$postId"
+        return try {
+            requireUid()
             db.document(path).update(
                 mapOf(
-                    "title" to title.trim().take(140),
-                    "description" to description.trim().take(1000),
-                    "imageUrls" to cleanImages,
+                    "hideLikeCount" to hideLikeCount,
+                    "hideCommentCount" to hideCommentCount,
+                    "hideShareCount" to hideShareCount,
+                    "allowComments" to allowComments,
+                    "allowShare" to allowShare,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -194,11 +312,242 @@ class ProfileFollowRepository(
         }
     }
 
+    suspend fun togglePostLike(post: ProfilePost, liker: PublicProfile): Result<Boolean> {
+        val uid = requireUid()
+        val postRef = db.collection("posts").document(post.id)
+        val likeRef = postRef.collection("likes").document(uid)
+        val cleanUsername = liker.username.ifBlank { "kullanici" }.take(30)
+        val cleanDisplayName = liker.displayName.ifBlank { cleanUsername }.take(60)
+        return try {
+            val likedNow = db.runTransaction { tx ->
+                val likeSnap = tx.get(likeRef)
+                val postSnap = tx.get(postRef)
+                if (!postSnap.exists()) {
+                    throw IllegalStateException("Gönderi bulunamadı.")
+                }
+                val currentLikes = (postSnap.getLong("likesCount") ?: 0L).coerceAtLeast(0L)
+                if (likeSnap.exists()) {
+                    tx.delete(likeRef)
+                    tx.update(postRef, mapOf("likesCount" to (currentLikes - 1L).coerceAtLeast(0L)))
+                    false
+                } else {
+                    val likePayload = mutableMapOf<String, Any>(
+                        "likerUid" to uid,
+                        "authorUid" to post.authorUid,
+                        "visibilityPublic" to post.visibilityPublic,
+                        "likerUsername" to cleanUsername,
+                        "likerDisplayName" to cleanDisplayName,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                    if (liker.photoUrl.length <= 350000) {
+                        likePayload["likerPhotoUrl"] = liker.photoUrl
+                    }
+                    tx.set(likeRef, likePayload)
+                    tx.update(postRef, mapOf("likesCount" to (currentLikes + 1L)))
+                    true
+                }
+            }.await()
+
+            if (likedNow && post.authorUid.isNotBlank() && post.authorUid != uid) {
+                runCatching {
+                    val titleSuffix = post.title.trim().takeIf { it.isNotBlank() }?.let { ": ${it.take(60)}" } ?: ""
+                    db.collection("notifications").document().set(
+                        mapOf(
+                            "recipientUid" to post.authorUid,
+                            "actorUid" to uid,
+                            "actorUsername" to cleanUsername,
+                            "actorDisplayName" to cleanDisplayName,
+                            "actorPhotoUrl" to liker.photoUrl.takeIf { it.length <= 350000 }.orEmpty(),
+                            "type" to NotificationType.POST_LIKE.name,
+                            "title" to "Gönderin beğenildi",
+                            "body" to "@$cleanUsername gönderini beğendi$titleSuffix".take(300),
+                            "targetId" to post.id.take(128),
+                            "read" to false,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(likedNow)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, likeRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addPostComment(post: ProfilePost, commenter: PublicProfile, rawText: String): Result<Unit> {
+        val uid = requireUid()
+        val cleanText = rawText.trim().take(500)
+        if (cleanText.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Yorum boş olamaz."))
+        }
+        val postRef = db.collection("posts").document(post.id)
+        val commentRef = postRef.collection("comments").document()
+        val cleanUsername = commenter.username.ifBlank { "kullanici" }.take(30)
+        val cleanDisplayName = commenter.displayName.ifBlank { cleanUsername }.take(60)
+        return try {
+            db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                if (!postSnap.exists()) {
+                    throw IllegalStateException("Gönderi bulunamadı.")
+                }
+                val allowComments = postSnap.getBoolean("allowComments") ?: true
+                if (!allowComments) {
+                    throw IllegalStateException("Bu gönderide yorum yapma kapatılmış.")
+                }
+                val currentComments = (postSnap.getLong("commentsCount") ?: 0L).coerceAtLeast(0L)
+                val commentPayload = mutableMapOf<String, Any>(
+                    "postId" to post.id,
+                    "authorUid" to post.authorUid,
+                    "commenterUid" to uid,
+                    "visibilityPublic" to post.visibilityPublic,
+                    "commenterUsername" to cleanUsername,
+                    "commenterDisplayName" to cleanDisplayName,
+                    "text" to cleanText,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                if (commenter.photoUrl.length <= 350000) {
+                    commentPayload["commenterPhotoUrl"] = commenter.photoUrl
+                }
+                tx.set(commentRef, commentPayload)
+                tx.update(postRef, mapOf("commentsCount" to (currentComments + 1L)))
+            }.await()
+
+            if (post.authorUid.isNotBlank() && post.authorUid != uid) {
+                runCatching {
+                    db.collection("notifications").document().set(
+                        mapOf(
+                            "recipientUid" to post.authorUid,
+                            "actorUid" to uid,
+                            "actorUsername" to cleanUsername,
+                            "actorDisplayName" to cleanDisplayName,
+                            "actorPhotoUrl" to commenter.photoUrl.takeIf { it.length <= 350000 }.orEmpty(),
+                            "type" to NotificationType.POST_COMMENT.name,
+                            "title" to "Gönderine yorum yapıldı",
+                            "body" to "@$cleanUsername: ${cleanText.take(140)}".take(300),
+                            "targetId" to post.id.take(128),
+                            "read" to false,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, commentRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePostComment(postId: String, commentId: String): Result<Unit> {
+        requireUid()
+        val postRef = db.collection("posts").document(postId)
+        val commentRef = postRef.collection("comments").document(commentId)
+        return try {
+            db.runTransaction { tx ->
+                val commentSnap = tx.get(commentRef)
+                val postSnap = tx.get(postRef)
+                if (commentSnap.exists()) {
+                    tx.delete(commentRef)
+                    if (postSnap.exists()) {
+                        val currentComments = (postSnap.getLong("commentsCount") ?: 0L).coerceAtLeast(0L)
+                        tx.update(postRef, mapOf("commentsCount" to (currentComments - 1L).coerceAtLeast(0L)))
+                    }
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, commentRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordPostShare(postId: String): Result<Unit> {
+        val uid = requireUid()
+        val postRef = db.collection("posts").document(postId)
+        return try {
+            db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                if (!postSnap.exists()) {
+                    throw IllegalStateException("Gönderi bulunamadı.")
+                }
+                val authorUid = postSnap.getString("authorUid").orEmpty()
+                val allowShare = postSnap.getBoolean("allowShare") ?: true
+                if (!allowShare && authorUid != uid) {
+                    throw IllegalStateException("Bu gönderide paylaşım kapatılmış.")
+                }
+                val currentShares = (postSnap.getLong("sharesCount") ?: 0L).coerceAtLeast(0L)
+                tx.update(postRef, mapOf("sharesCount" to (currentShares + 1L)))
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, postRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleSavePost(post: ProfilePost, currentlySaved: Boolean): Result<Boolean> {
+        val uid = requireUid()
+        val path = "users/$uid/saved_posts/${post.id}"
+        return try {
+            if (currentlySaved) {
+                db.document(path).delete().await()
+                Result.success(false)
+            } else {
+                val cover = post.imageUrls.firstOrNull()?.takeIf { it.length <= 350000 }.orEmpty()
+                val payload = mutableMapOf<String, Any>(
+                    "postId" to post.id,
+                    "authorUid" to post.authorUid,
+                    "authorUsername" to post.authorUsername.ifBlank { "kullanici" }.take(60),
+                    "authorDisplayName" to post.authorDisplayName.ifBlank { post.authorUsername }.ifBlank { "Kullanıcı" }.take(60),
+                    "authorPhotoUrl" to post.authorPhotoUrl.takeIf { it.length <= 350000 }.orEmpty(),
+                    "title" to post.title.take(140),
+                    "description" to post.description.take(1000),
+                    "coverImageUrl" to cover,
+                    "savedAt" to FieldValue.serverTimestamp()
+                )
+                db.document(path).set(payload).await()
+                Result.success(true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeSavedPost(postId: String): Result<Unit> {
+        val uid = requireUid()
+        val path = "users/$uid/saved_posts/$postId"
+        return try {
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deletePost(postId: String): Result<Unit> {
         val path = "posts/$postId"
         return try {
-            requireUid()
+            val uid = requireUid()
             db.document(path).delete().await()
+            runCatching {
+                db.collection("users").document(uid)
+                    .collection("saved_posts").document(postId).delete().await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -216,10 +565,21 @@ class ProfileFollowRepository(
         birthDate: String,
         privateAccount: Boolean,
         photoUrl: String?,
+        photoUrls: List<String>? = null,
         coverUrl: String?
     ): Result<Unit> {
         val uid = requireUid()
         val cleanName = displayName.trim().ifEmpty { return Result.failure(IllegalArgumentException("Görünen isim boş olamaz.")) }
+        val cleanPhotoUrls = photoUrls
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() && it.length <= 350_000 }
+            ?.distinct()
+            ?.take(com.example.core.util.ProfilePhotoUtils.MAX_PROFILE_PHOTOS)
+        val effectiveMainPhoto = when {
+            photoUrl != null -> photoUrl.trim()
+            cleanPhotoUrls != null -> cleanPhotoUrls.firstOrNull().orEmpty()
+            else -> null
+        }
         val userPath = "users/$uid"
         return try {
             val userUpdates = mutableMapOf<String, Any?>(
@@ -231,7 +591,8 @@ class ProfileFollowRepository(
                 "privateAccount" to privateAccount,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (photoUrl != null) userUpdates["photoUrl"] = photoUrl
+            if (effectiveMainPhoto != null) userUpdates["photoUrl"] = effectiveMainPhoto
+            if (cleanPhotoUrls != null) userUpdates["photoUrls"] = cleanPhotoUrls
             if (coverUrl != null) userUpdates["coverUrl"] = coverUrl
 
             val publicUpdates = mutableMapOf<String, Any?>(
@@ -242,15 +603,19 @@ class ProfileFollowRepository(
                 "privateAccount" to privateAccount,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (photoUrl != null) publicUpdates["photoUrl"] = photoUrl
+            if (effectiveMainPhoto != null) publicUpdates["photoUrl"] = effectiveMainPhoto
+            if (cleanPhotoUrls != null) publicUpdates["photoUrls"] = cleanPhotoUrls
             if (coverUrl != null) publicUpdates["coverUrl"] = coverUrl
 
             val batch = db.batch()
-            batch.update(db.collection("users").document(uid), userUpdates.filterValues { it != null } as Map<String, Any>)
-            batch.update(db.collection("public_profiles").document(uid), publicUpdates.filterValues { it != null } as Map<String, Any>)
+            val safeUserUpdates = userUpdates.entries.mapNotNull { (k, v) -> v?.let { k to it } }.toMap()
+            val safePublicUpdates = publicUpdates.entries.mapNotNull { (k, v) -> v?.let { k to it } }.toMap()
+            batch.update(db.collection("users").document(uid), safeUserUpdates)
+            batch.update(db.collection("public_profiles").document(uid), safePublicUpdates)
 
             val myPostsSnap = db.collection("posts").whereEqualTo("authorUid", uid).get().await()
-            if (!myPostsSnap.isEmpty) {
+            val myStatusesSnap = db.collection("statuses").whereEqualTo("authorUid", uid).get().await()
+            if (!myPostsSnap.isEmpty || !myStatusesSnap.isEmpty) {
                 val followerUids = db.collection("follows")
                     .whereEqualTo("targetUid", uid)
                     .get()
@@ -265,8 +630,28 @@ class ProfileFollowRepository(
                         "audienceUids" to syncedAudience,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                    if (photoUrl != null) postUpdates["authorPhotoUrl"] = photoUrl
+                    if (effectiveMainPhoto != null) postUpdates["authorPhotoUrl"] = effectiveMainPhoto
                     batch.update(postDoc.reference, postUpdates)
+                }
+                myStatusesSnap.documents.forEach { statusDoc ->
+                    val statusPrivacy = statusDoc.getString("privacy") ?: "PUBLIC"
+                    val statusVisibilityPublic = (statusPrivacy == "PUBLIC") && !privateAccount
+                    val existingAudience = (statusDoc.get("audienceUids") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        .orEmpty()
+                    val statusAudience = if (statusPrivacy == "CLOSE_FRIENDS") {
+                        val filtered = existingAudience.filter { it == uid || (!privateAccount || it in followerUids) }
+                        (listOf(uid) + filtered).distinct().take(100)
+                    } else {
+                        (listOf(uid) + followerUids).distinct().take(100)
+                    }
+                    batch.update(
+                        statusDoc.reference,
+                        mapOf(
+                            "visibilityPublic" to statusVisibilityPublic,
+                            "audienceUids" to statusAudience
+                        )
+                    )
                 }
             }
             batch.commit().await()
@@ -501,6 +886,16 @@ class ProfileFollowRepository(
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
+                }
+                val myStatusesSnap = db.collection("statuses").whereEqualTo("authorUid", uid).get().await()
+                myStatusesSnap.documents.forEach { statusDoc ->
+                    val statusPrivacy = statusDoc.getString("privacy") ?: "PUBLIC"
+                    if (statusPrivacy != "CLOSE_FRIENDS") {
+                        batch.update(
+                            statusDoc.reference,
+                            mapOf("audienceUids" to FieldValue.arrayUnion(request.fromUid))
+                        )
+                    }
                 }
             } else {
                 batch.update(

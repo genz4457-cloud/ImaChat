@@ -110,12 +110,24 @@ fun ImaChatLogo(
             shadowElevation = 4.dp,
             color = Color.Transparent
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.imachat_logo),
-                contentDescription = "İmaChat Logosu",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Turquoise, PrimaryBlue, PurpleAccent)
+                        )
+                    )
+                    .padding(size * 0.10f),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_launcher_owl_fg),
+                    contentDescription = "İmaChat Logosu",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }
@@ -124,21 +136,19 @@ fun ImaChatLogo(
 fun ImaChatHeaderLogo(
     modifier: Modifier = Modifier
 ) {
-    val celebrationBadge = androidx.compose.runtime.remember(com.example.core.util.SpecialDayResolver.todayKey()) {
+    val celebrationBadge = androidx.compose.runtime.remember(
+        com.example.features.chat.rememberTodaySpecialDayKey()
+    ) {
         com.example.core.util.SpecialDayResolver.todayHeaderBadge()
     }
-    val ringColors = when (celebrationBadge?.second) {
-        com.example.core.util.SpecialDayKind.NEW_YEAR -> listOf(
-            Color(0xFF7DD3FC),
-            PrimaryBlue,
-            Color(0xFFE0F2FE)
+    val ringColors = if (celebrationBadge?.second == com.example.core.util.SpecialDayKind.NEW_YEAR) {
+        listOf(
+            com.example.ui.theme.SnowIcePrimaryLight,
+            com.example.ui.theme.NewYearGoldDark,
+            com.example.ui.theme.SnowFrostCyanLight
         )
-        com.example.core.util.SpecialDayKind.ANNIVERSARY -> listOf(
-            PurpleAccent,
-            com.example.ui.theme.WarningAmber,
-            Turquoise
-        )
-        else -> listOf(Turquoise, PrimaryBlue, PurpleAccent)
+    } else {
+        listOf(Turquoise, PrimaryBlue, PurpleAccent)
     }
     Row(
         modifier = modifier,
@@ -154,14 +164,20 @@ fun ImaChatHeaderLogo(
                     shape = CircleShape
                 )
                 .padding(1.5.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Turquoise, PrimaryBlue, PurpleAccent)
+                    )
+                )
+                .padding(3.dp),
+            contentAlignment = Alignment.Center
         ) {
             Image(
-                painter = painterResource(id = R.drawable.imachat_logo),
+                painter = painterResource(id = R.drawable.ic_launcher_owl_fg),
                 contentDescription = "İmaChat",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
+                modifier = Modifier.fillMaxSize()
             )
         }
         Spacer(modifier = Modifier.width(10.dp))
@@ -170,7 +186,15 @@ fun ImaChatHeaderLogo(
             style = MaterialTheme.typography.headlineSmall.merge(
                 TextStyle(
                     brush = Brush.linearGradient(
-                        listOf(PrimaryBlue, Turquoise, PurpleAccent)
+                        if (celebrationBadge != null) {
+                            listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.secondary,
+                                MaterialTheme.colorScheme.tertiary
+                            )
+                        } else {
+                            listOf(PrimaryBlue, Turquoise, PurpleAccent)
+                        }
                     )
                 )
             ),
@@ -178,27 +202,20 @@ fun ImaChatHeaderLogo(
         )
         if (celebrationBadge != null) {
             Spacer(modifier = Modifier.width(8.dp))
-            val pillColor = if (celebrationBadge.second == com.example.core.util.SpecialDayKind.NEW_YEAR) {
-                Color(0xFF38BDF8).copy(alpha = 0.16f)
-            } else {
-                PurpleAccent.copy(alpha = 0.14f)
-            }
-            val pillBorder = if (celebrationBadge.second == com.example.core.util.SpecialDayKind.NEW_YEAR) {
-                Color(0xFF38BDF8).copy(alpha = 0.45f)
-            } else {
-                PurpleAccent.copy(alpha = 0.40f)
-            }
             Surface(
-                color = pillColor,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
                 shape = RoundedCornerShape(999.dp),
-                border = androidx.compose.foundation.BorderStroke(0.8.dp, pillBorder),
+                border = androidx.compose.foundation.BorderStroke(
+                    0.8.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                ),
                 modifier = Modifier.testTag("header_celebration_badge")
             ) {
                 Text(
                     text = celebrationBadge.first,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
@@ -319,7 +336,7 @@ fun ChannelAvatar(
                 .size(size)
                 .clip(CircleShape)
                 .background(
-                    Brush.linearGradient(
+                    Brush.verticalGradient(
                         listOf(Turquoise, PrimaryBlue, PurpleAccent)
                     )
                 )
@@ -328,16 +345,14 @@ fun ChannelAvatar(
                     brush = Brush.linearGradient(listOf(Turquoise, PrimaryBlue)),
                     shape = CircleShape
                 )
-                .padding(2.dp),
+                .padding((size * 0.13f).coerceAtLeast(4.dp)),
             contentAlignment = Alignment.Center
         ) {
             Image(
-                painter = painterResource(id = R.drawable.imachat_logo),
+                painter = painterResource(id = R.drawable.ic_launcher_owl_fg),
                 contentDescription = channel.name.ifBlank { "İmaChat Kanalı" },
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
             )
         }
     } else {
@@ -557,6 +572,7 @@ fun UserAvatar(
     size: Dp = 48.dp,
     isOnline: Boolean = false,
     hasUnseenStory: Boolean = false,
+    hasSeenStory: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -568,8 +584,9 @@ fun UserAvatar(
         .joinToString("") { it.take(1).uppercase(JavaLocale.getDefault()) }
         .ifEmpty { "İ" }
 
-    val ringModifier = if (hasUnseenStory) {
-        Modifier
+    val hasAnyStoryRing = hasUnseenStory || hasSeenStory
+    val ringModifier = when {
+        hasUnseenStory -> Modifier
             .border(
                 width = 3.dp,
                 brush = Brush.linearGradient(
@@ -578,11 +595,17 @@ fun UserAvatar(
                 shape = CircleShape
             )
             .padding(3.5.dp)
-    } else {
-        Modifier
+        hasSeenStory -> Modifier
+            .border(
+                width = 2.2.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f),
+                shape = CircleShape
+            )
+            .padding(3.5.dp)
+        else -> Modifier
     }
 
-    Box(modifier = modifier.size(size + if (hasUnseenStory) 6.dp else 0.dp)) {
+    Box(modifier = modifier.size(size + if (hasAnyStoryRing) 6.dp else 0.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()

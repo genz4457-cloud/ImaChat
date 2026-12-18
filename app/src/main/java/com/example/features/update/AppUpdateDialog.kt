@@ -178,11 +178,18 @@ fun AppUpdateDialog(
 
                     is AppUpdateUiState.UpdateAvailable -> {
                         UpdateHeader(
-                            title = if (state.update.forceUpdate) "Zorunlu Güncelleme" else "Yeni Sürüm Hazır",
+                            title = if (state.update.forceUpdate) "Zorunlu İmaChat Güncellemesi!" else "Yeni İmaChat Güncellemesi!",
                             subtitle = "v${state.currentVersionName} → v${state.update.versionName} (Kod ${state.update.versionCode})",
                             isForced = state.update.forceUpdate
                         )
-                        ReleaseNotesCard(state.update.releaseNotes)
+                        Text(
+                            text = "İmaChat'in yeni sürümü yayınlandı. Yeni özelliklerden yararlanmak ve uygulamanı güncel tutmak için şimdi güncelle.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (state.update.releaseNotes.isNotBlank()) {
+                            ReleaseNotesCard(state.update.releaseNotes)
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -194,33 +201,57 @@ fun AppUpdateDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "HTTPS + SHA-256 güvenlik doğrulamalı kurulum",
+                                text = if (AppUpdateManifestParser.canDirectDownloadApk(state.update)) {
+                                    "HTTPS + SHA-256 güvenlik doğrulamalı kurulum"
+                                } else {
+                                    "Resmi HTTPS güncelleme bağlantısı"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Button(
-                            onClick = onStartDownload,
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("update_download_button")
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(19.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("İndir ve Güncelle", fontWeight = FontWeight.Bold)
-                        }
-                        if (!state.update.forceUpdate) {
-                            TextButton(
-                                onClick = onDismiss,
+                        if (state.update.forceUpdate) {
+                            Button(
+                                onClick = onStartDownload,
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
-                                    .testTag("update_later_button")
+                                    .testTag("update_download_button")
                             ) {
-                                Text("Daha Sonra")
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(19.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Şimdi Güncelle", fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onDismiss,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("update_later_button")
+                                ) {
+                                    Text("Daha Sonra", fontWeight = FontWeight.SemiBold)
+                                }
+                                Button(
+                                    onClick = onStartDownload,
+                                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("update_download_button")
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Şimdi Güncelle", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -373,7 +404,7 @@ fun AppUpdateDialog(
                                     .height(48.dp)
                                     .testTag("update_ready_close_button")
                             ) {
-                                Text("Kapat")
+                                Text("Daha Sonra")
                             }
                         }
                     }

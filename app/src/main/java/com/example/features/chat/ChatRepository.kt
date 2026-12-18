@@ -5,10 +5,14 @@ import com.example.core.firebase.handleFirestoreError
 import com.example.core.model.ChatMessage
 import com.example.core.model.ChatRoom
 import com.example.core.model.ChatType
+import com.example.core.model.GroupInvite
 import com.example.core.model.MessageType
+import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
 import com.example.core.model.StatusStory
 import com.example.core.model.StatusType
+import com.example.core.model.safeEnum
+import com.example.core.util.GroupInviteUtils
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -17,6 +21,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
@@ -27,18 +32,35 @@ class ChatRepository(
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Oturum açık değil.")
 
+    private fun buildSummary(profile: PublicProfile): Map<String, Any> = mapOf(
+        "displayName" to profile.displayName.ifBlank { profile.username }.ifBlank { "Kullanıcı" }.take(60),
+        "username" to profile.username.ifBlank { "kullanici" }.take(30),
+        "photoUrl" to profile.photoUrl.takeIf { it.length <= 350000 }.orEmpty(),
+        "onlineNow" to profile.onlineNow
+    )
+
     fun observeChats(uid: String): Flow<List<ChatRoom>> {
-        return db.collection("chats")
+        val activeFlow = db.collection("chats")
             .whereArrayContains("memberUids", uid)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .filter { uid !in it.hiddenByUids }
-                    .sortedWith(
-                        compareByDescending<ChatRoom> { uid in it.pinnedByUids }
-                            .thenByDescending { it.lastMessageAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
-                    )
             }
+        val leftFlow = db.collection("chats")
+            .whereArrayContains("leftMemberUids", uid)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+        return combine(activeFlow, leftFlow) { activeRooms, leftRooms ->
+            (activeRooms + leftRooms)
+                .distinctBy { it.id }
+                .filter { uid !in it.hiddenByUids && (uid in it.memberUids || uid in it.leftMemberUids) }
+                .sortedWith(
+                    compareByDescending<ChatRoom> { uid in it.pinnedByUids }
+                        .thenByDescending { it.lastMessageAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
+                )
+        }
     }
 
     fun observeMessages(chatId: String, uid: String): Flow<List<ChatMessage>> {
@@ -63,6 +85,12 @@ class ChatRepository(
         otherProfile: PublicProfile
     ): Result<String> {
         val uid = requireUid()
+        if (otherProfile.uid.isBlank()) {
+            return Result.failure(IllegalArgumentException("Geçersiz kullanıcı."))
+        }
+        if (otherProfile.accountFrozen) {
+            return Result.failure(IllegalStateException("Bu hesap şu anda kullanılamıyor."))
+        }
         if (otherProfile.uid == uid) {
             return Result.failure(IllegalArgumentException("Kendinizle sohbet başlatamazsınız."))
         }
@@ -80,18 +108,8 @@ class ChatRepository(
             val docRef = db.collection("chats").document(chatId)
             val existing = docRef.get().await()
             val summaries = mapOf(
-                uid to mapOf(
-                    "displayName" to currentProfile.displayName,
-                    "username" to currentProfile.username,
-                    "photoUrl" to currentProfile.photoUrl,
-                    "onlineNow" to currentProfile.onlineNow
-                ),
-                otherProfile.uid to mapOf(
-                    "displayName" to otherProfile.displayName,
-                    "username" to otherProfile.username,
-                    "photoUrl" to otherProfile.photoUrl,
-                    "onlineNow" to otherProfile.onlineNow
-                )
+                uid to buildSummary(currentProfile),
+                otherProfile.uid to buildSummary(otherProfile)
             )
             if (!existing.exists()) {
                 val payload = mapOf(
@@ -100,8 +118,10 @@ class ChatRepository(
                     "groupName" to "",
                     "groupDescription" to "",
                     "groupPhotoUrl" to "",
+                    "inviteCode" to "",
                     "onlyAdminsCanMessage" to false,
                     "memberUids" to sortedIds,
+                    "leftMemberUids" to emptyList<String>(),
                     "adminUids" to sortedIds,
                     "memberSummaries" to summaries,
                     "pinnedByUids" to emptyList<String>(),
@@ -152,11 +172,12 @@ class ChatRepository(
         return try {
             val docRef = db.collection("chats").document(chatId)
             val existing = docRef.get().await()
+            val safePhoto = currentProfile.photoUrl.takeIf { it.length <= 350000 }.orEmpty()
             val summary = mapOf(
                 uid to mapOf(
-                    "displayName" to currentProfile.displayName,
-                    "username" to currentProfile.username,
-                    "photoUrl" to currentProfile.photoUrl,
+                    "displayName" to currentProfile.displayName.ifBlank { currentProfile.username }.ifBlank { "Kullanıcı" }.take(60),
+                    "username" to currentProfile.username.ifBlank { "kullanici" }.take(30),
+                    "photoUrl" to safePhoto,
                     "onlineNow" to currentProfile.onlineNow
                 )
             )
@@ -166,9 +187,11 @@ class ChatRepository(
                     "createdBy" to uid,
                     "groupName" to defaultTitle.trim().ifBlank { "Siz" }.take(80),
                     "groupDescription" to "",
-                    "groupPhotoUrl" to currentProfile.photoUrl,
+                    "groupPhotoUrl" to safePhoto,
+                    "inviteCode" to "",
                     "onlyAdminsCanMessage" to false,
                     "memberUids" to listOf(uid),
+                    "leftMemberUids" to emptyList<String>(),
                     "adminUids" to listOf(uid),
                     "memberSummaries" to summary,
                     "pinnedByUids" to emptyList<String>(),
@@ -284,12 +307,7 @@ class ChatRepository(
         val docRef = db.collection("chats").document()
         val memberUids = allProfiles.map { it.uid }
         val summaries = allProfiles.associate { profile ->
-            profile.uid to mapOf(
-                "displayName" to profile.displayName,
-                "username" to profile.username,
-                "photoUrl" to profile.photoUrl,
-                "onlineNow" to profile.onlineNow
-            )
+            profile.uid to buildSummary(profile)
         }
         val unread = memberUids.associateWith { 0L }
 
@@ -297,11 +315,13 @@ class ChatRepository(
             val payload = mapOf(
                 "chatType" to ChatType.GROUP.name,
                 "createdBy" to uid,
-                "groupName" to trimmedName,
+                "groupName" to trimmedName.take(80),
                 "groupDescription" to trimmedDescription,
-                "groupPhotoUrl" to groupPhotoUrl,
+                "groupPhotoUrl" to groupPhotoUrl.takeIf { it.length <= 350000 }.orEmpty(),
+                "inviteCode" to "",
                 "onlyAdminsCanMessage" to false,
                 "memberUids" to memberUids,
+                "leftMemberUids" to emptyList<String>(),
                 "adminUids" to listOf(uid),
                 "memberSummaries" to summaries,
                 "pinnedByUids" to emptyList<String>(),
@@ -348,9 +368,13 @@ class ChatRepository(
         locationExpiresAt: Timestamp? = null,
         replyTo: ChatMessage? = null,
         forwardedFrom: String? = null,
-        sharedStatus: StatusStory? = null
+        sharedStatus: StatusStory? = null,
+        sharedPost: ProfilePost? = null
     ): Result<String> {
         val uid = requireUid()
+        if (chatRoom.chatType == ChatType.GROUP.name && uid !in chatRoom.memberUids) {
+            return Result.failure(IllegalStateException("Bu gruptan ayrıldınız. Yalnızca eski mesajları görüntüleyebilirsiniz."))
+        }
         if (chatRoom.chatType == ChatType.GROUP.name &&
             chatRoom.onlyAdminsCanMessage &&
             uid !in chatRoom.adminUids
@@ -363,7 +387,17 @@ class ChatRepository(
         ) {
             return Result.failure(IllegalStateException("Bu durumun sohbetlerde paylaşılması kapatılmış."))
         }
-        val chatId = chatRoom.id
+        if (messageType == MessageType.POST_SHARE &&
+            sharedPost?.allowShare == false &&
+            sharedPost.authorUid != uid
+        ) {
+            return Result.failure(IllegalStateException("Bu gönderinin sohbetlerde paylaşılması kapatılmış."))
+        }
+        val chatId = chatRoom.id.trim()
+        if (chatId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Geçersiz sohbet."))
+        }
+        val effectiveMemberUids = (chatRoom.memberUids.filter { it.isNotBlank() } + uid).distinct().take(50)
         val msgRef = db.collection("chats").document(chatId).collection("messages").document()
         val preview = when (messageType) {
             MessageType.TEXT -> text.trim()
@@ -376,6 +410,7 @@ class ChatRepository(
             MessageType.GIF -> "🎞️ GIF"
             MessageType.STATUS_SHARE -> "📖 ${text.trim().ifBlank { "Durum paylaşıldı" }}"
             MessageType.STATUS_REPLY -> "💬 Duruma yanıt: ${text.trim()}"
+            MessageType.POST_SHARE -> "🖼️ ${text.trim().ifBlank { sharedPost?.title?.ifBlank { "Gönderi paylaşıldı" } ?: "Gönderi paylaşıldı" }}"
         }.take(450)
 
         val statusPreviewText = sharedStatus?.let { st ->
@@ -385,18 +420,23 @@ class ChatRepository(
             }
         }?.take(1000)
 
+        val resolvedSenderName = senderProfile.displayName
+            .ifBlank { senderProfile.username }
+            .ifBlank { "Kullanıcı" }
+            .take(60)
+
         return try {
             val payload = mutableMapOf<String, Any?>(
                 "chatId" to chatId,
                 "senderId" to uid,
-                "senderName" to senderProfile.displayName.ifBlank { senderProfile.username },
-                "memberUids" to chatRoom.memberUids,
-                "text" to text.trim(),
+                "senderName" to resolvedSenderName,
+                "memberUids" to effectiveMemberUids,
+                "text" to text.trim().take(4000),
                 "messageType" to messageType.name,
-                "mediaUrl" to mediaUrl,
-                "mediaName" to mediaName,
+                "mediaUrl" to mediaUrl?.takeIf { it.length <= 350000 },
+                "mediaName" to mediaName?.take(150),
                 "mediaDurationSec" to mediaDurationSec,
-                "pollQuestion" to pollQuestion,
+                "pollQuestion" to pollQuestion?.take(300),
                 "pollOptions" to pollOptions,
                 "pollVotes" to if (messageType == MessageType.POLL) emptyMap<String, String>() else null,
                 "pollAllowMultiple" to if (messageType == MessageType.POLL) (pollAllowMultiple ?: false) else null,
@@ -408,20 +448,27 @@ class ChatRepository(
                 "locationLive" to locationLive,
                 "locationActive" to locationActive,
                 "locationExpiresAt" to locationExpiresAt,
-                "replyToMessageId" to replyTo?.id?.takeIf { it.isNotBlank() },
+                "replyToMessageId" to replyTo?.id?.takeIf { it.isNotBlank() }?.take(128),
                 "replyToText" to replyTo?.let { replyPreview(it) }?.take(250),
-                "replyToSenderName" to replyTo?.senderName?.takeIf { it.isNotBlank() },
-                "forwardedFrom" to forwardedFrom?.takeIf { it.isNotBlank() },
+                "replyToSenderName" to replyTo?.senderName?.takeIf { it.isNotBlank() }?.take(60),
+                "forwardedFrom" to forwardedFrom?.takeIf { it.isNotBlank() }?.take(60),
                 "sharedStatusId" to sharedStatus?.id?.takeIf { it.isNotBlank() }?.take(128),
                 "sharedStatusAuthorName" to sharedStatus?.authorDisplayName?.ifBlank { sharedStatus.authorUsername }?.take(60),
-                "sharedStatusAuthorUsername" to sharedStatus?.authorUsername?.takeIf { it.isNotBlank() }?.take(30),
+                "sharedStatusAuthorUsername" to sharedStatus?.authorUsername?.takeIf { it.isNotBlank() }?.take(60),
                 "sharedStatusType" to sharedStatus?.statusType?.takeIf { it in listOf("TEXT", "IMAGE", "VIDEO") },
                 "sharedStatusText" to statusPreviewText?.takeIf { it.isNotBlank() },
-                "sharedStatusMediaUrl" to sharedStatus?.takeIf { it.statusType == StatusType.IMAGE.name }?.mediaUrl?.takeIf { it.isNotBlank() },
+                "sharedStatusMediaUrl" to sharedStatus?.takeIf { it.statusType == StatusType.IMAGE.name }?.mediaUrl?.takeIf { it.isNotBlank() && it.length <= 350000 },
                 "sharedStatusBgHex" to sharedStatus?.backgroundColorHex?.takeIf { it.isNotBlank() }?.take(16),
                 "sharedStatusTextColorHex" to sharedStatus?.textColorHex?.takeIf { it.isNotBlank() }?.take(16),
                 "sharedStatusPollQuestion" to sharedStatus?.pollQuestion?.takeIf { it.isNotBlank() }?.take(200),
                 "sharedStatusMusicTitle" to sharedStatus?.musicTitle?.takeIf { it.isNotBlank() }?.take(160),
+                "sharedPostId" to sharedPost?.id?.takeIf { it.isNotBlank() }?.take(128),
+                "sharedPostAuthorUid" to sharedPost?.authorUid?.takeIf { it.isNotBlank() }?.take(128),
+                "sharedPostAuthorName" to sharedPost?.authorDisplayName?.ifBlank { sharedPost.authorUsername }?.take(60),
+                "sharedPostAuthorUsername" to sharedPost?.authorUsername?.takeIf { it.isNotBlank() }?.take(60),
+                "sharedPostTitle" to sharedPost?.title?.takeIf { it.isNotBlank() }?.take(140),
+                "sharedPostDescription" to sharedPost?.description?.takeIf { it.isNotBlank() }?.take(1000),
+                "sharedPostImageUrl" to sharedPost?.imageUrls?.firstOrNull()?.takeIf { it.isNotBlank() && it.length <= 350000 },
                 "reactions" to emptyMap<String, String>(),
                 "deliveredToUids" to listOf(uid),
                 "deliveredAtBy" to emptyMap<String, Any>(),
@@ -433,10 +480,10 @@ class ChatRepository(
                 "edited" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null } as Map<String, Any>
+            ).entries.mapNotNull { (k, v) -> v?.let { k to it } }.toMap()
 
             val updatedUnread = chatRoom.unreadCounts.toMutableMap()
-            chatRoom.memberUids.forEach { memberUid ->
+            effectiveMemberUids.forEach { memberUid ->
                 if (memberUid == uid) {
                     updatedUnread[memberUid] = 0L
                 } else {
@@ -450,6 +497,7 @@ class ChatRepository(
                 db.collection("chats").document(chatId),
                 mapOf(
                     "lastMessageText" to preview,
+                    "perUserLastMessageText" to emptyMap<String, String>(),
                     "lastMessageType" to messageType.name,
                     "lastMessageSenderId" to uid,
                     "lastMessageAt" to FieldValue.serverTimestamp(),
@@ -554,6 +602,132 @@ class ChatRepository(
         }
     }
 
+    suspend fun sendPostShareToUser(
+        senderProfile: PublicProfile,
+        targetProfile: PublicProfile,
+        post: ProfilePost,
+        note: String = ""
+    ): Result<String> {
+        val uid = requireUid()
+        if (!post.allowShare && post.authorUid != uid) {
+            return Result.failure(IllegalStateException("Bu gönderinin sohbetlerde paylaşılması kapatılmış."))
+        }
+        val chatIdResult = if (targetProfile.uid == uid) {
+            getOrCreateSelfChat(senderProfile)
+        } else {
+            getOrCreateDirectChat(senderProfile, targetProfile)
+        }
+        val chatId = chatIdResult.getOrElse { return Result.failure(it) }
+        return try {
+            val roomSnap = db.collection("chats").document(chatId).get().await()
+            val room = roomSnap.toObject(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.let { if (it.id.isBlank()) it.copy(id = chatId) else it }
+                ?: ChatRoom(
+                    id = chatId,
+                    chatType = ChatType.DIRECT.name,
+                    createdBy = uid,
+                    memberUids = if (targetProfile.uid == uid) listOf(uid) else listOf(uid, targetProfile.uid).sorted(),
+                    adminUids = if (targetProfile.uid == uid) listOf(uid) else listOf(uid, targetProfile.uid).sorted()
+                )
+            sendMessage(
+                chatRoom = room,
+                senderProfile = senderProfile,
+                text = note.trim(),
+                messageType = MessageType.POST_SHARE,
+                sharedPost = post
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "chats/$chatId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendForwardedMessageToUser(
+        senderProfile: PublicProfile,
+        targetProfile: PublicProfile,
+        original: ChatMessage,
+        forwardedFromLabel: String
+    ): Result<String> {
+        val uid = requireUid()
+        if (original.deletedForEveryone) {
+            return Result.failure(IllegalArgumentException("Silinmiş mesaj iletilemez."))
+        }
+        val chatIdResult = if (targetProfile.uid == uid) {
+            getOrCreateSelfChat(senderProfile)
+        } else {
+            getOrCreateDirectChat(senderProfile, targetProfile)
+        }
+        val chatId = chatIdResult.getOrElse { return Result.failure(it) }
+        return try {
+            val roomSnap = db.collection("chats").document(chatId).get().await()
+            val room = roomSnap.toObject(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.let { if (it.id.isBlank()) it.copy(id = chatId) else it }
+                ?: ChatRoom(
+                    id = chatId,
+                    chatType = ChatType.DIRECT.name,
+                    createdBy = uid,
+                    memberUids = if (targetProfile.uid == uid) listOf(uid) else listOf(uid, targetProfile.uid).sorted(),
+                    adminUids = if (targetProfile.uid == uid) listOf(uid) else listOf(uid, targetProfile.uid).sorted()
+                )
+            val resolvedType = safeEnum(original.messageType, MessageType.TEXT)
+            val embeddedStatus = if (resolvedType == MessageType.STATUS_SHARE || resolvedType == MessageType.STATUS_REPLY) {
+                StatusStory(
+                    id = original.sharedStatusId,
+                    authorDisplayName = original.sharedStatusAuthorName,
+                    authorUsername = original.sharedStatusAuthorUsername,
+                    statusType = original.sharedStatusType,
+                    textContent = original.sharedStatusText,
+                    mediaUrl = original.sharedStatusMediaUrl,
+                    backgroundColorHex = original.sharedStatusBgHex,
+                    textColorHex = original.sharedStatusTextColorHex,
+                    pollQuestion = original.sharedStatusPollQuestion,
+                    musicTitle = original.sharedStatusMusicTitle,
+                    allowShare = true
+                )
+            } else null
+            val embeddedPost = if (resolvedType == MessageType.POST_SHARE) {
+                ProfilePost(
+                    id = original.sharedPostId,
+                    authorUid = original.sharedPostAuthorUid,
+                    authorDisplayName = original.sharedPostAuthorName,
+                    authorUsername = original.sharedPostAuthorUsername,
+                    title = original.sharedPostTitle,
+                    description = original.sharedPostDescription,
+                    imageUrls = original.sharedPostImageUrl.takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList(),
+                    allowShare = true
+                )
+            } else null
+            sendMessage(
+                chatRoom = room,
+                senderProfile = senderProfile,
+                text = original.text,
+                messageType = resolvedType,
+                mediaUrl = original.mediaUrl.takeIf { it.isNotBlank() },
+                mediaName = original.mediaName.takeIf { it.isNotBlank() },
+                mediaDurationSec = original.mediaDurationSec.takeIf { it > 0L },
+                pollQuestion = original.pollQuestion.takeIf { it.isNotBlank() },
+                pollOptions = original.pollOptions.takeIf { it.isNotEmpty() },
+                pollAllowMultiple = if (resolvedType == MessageType.POLL) original.pollAllowMultiple else null,
+                locationLat = original.locationLat,
+                locationLng = original.locationLng,
+                locationTitle = original.locationTitle.takeIf { it.isNotBlank() },
+                locationAddress = original.locationAddress.takeIf { it.isNotBlank() },
+                locationLive = if (resolvedType == MessageType.LOCATION) false else null,
+                locationActive = if (resolvedType == MessageType.LOCATION) true else null,
+                forwardedFrom = forwardedFromLabel.ifBlank { "Kullanıcı" }.take(60),
+                sharedStatus = embeddedStatus,
+                sharedPost = embeddedPost
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "chats/$chatId")
+            Result.failure(e)
+        }
+    }
+
     private fun replyPreview(msg: ChatMessage): String {
         if (msg.text.isNotBlank()) return msg.text
         return when (msg.messageType) {
@@ -566,6 +740,7 @@ class ChatRepository(
             MessageType.GIF.name -> "🎞️ GIF"
             MessageType.STATUS_SHARE.name -> "📖 Paylaşılan durum"
             MessageType.STATUS_REPLY.name -> "💬 Durum yanıtı"
+            MessageType.POST_SHARE.name -> "🖼️ Paylaşılan gönderi"
             else -> ""
         }
     }
@@ -575,7 +750,7 @@ class ChatRepository(
         if (trimmed.isEmpty()) return Result.failure(IllegalArgumentException("Mesaj boş olamaz."))
         val path = "chats/$chatId/messages/$messageId"
         return try {
-            requireUid()
+            val uid = requireUid()
             db.document(path).update(
                 mapOf(
                     "text" to trimmed,
@@ -583,6 +758,7 @@ class ChatRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            refreshChatPreviewAfterMutation(chatId, uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -595,7 +771,7 @@ class ChatRepository(
     suspend fun deleteMessageForEveryone(chatId: String, messageId: String): Result<Unit> {
         val path = "chats/$chatId/messages/$messageId"
         return try {
-            requireUid()
+            val uid = requireUid()
             db.document(path).update(
                 mapOf(
                     "text" to "Bu mesaj silindi",
@@ -603,6 +779,7 @@ class ChatRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            refreshChatPreviewAfterMutation(chatId, uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -622,6 +799,7 @@ class ChatRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            refreshChatPreviewAfterMutation(chatId, uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -650,6 +828,7 @@ class ChatRepository(
                 }
                 batch.commit().await()
             }
+            refreshChatPreviewAfterMutation(chatId, uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -663,7 +842,7 @@ class ChatRepository(
         if (messageIds.isEmpty()) return Result.success(Unit)
         val path = "chats/$chatId/messages"
         return try {
-            requireUid()
+            val uid = requireUid()
             messageIds.distinct().chunked(400).forEach { chunk ->
                 val batch = db.batch()
                 chunk.forEach { msgId ->
@@ -679,12 +858,38 @@ class ChatRepository(
                 }
                 batch.commit().await()
             }
+            refreshChatPreviewAfterMutation(chatId, uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun refreshChatPreviewAfterMutation(chatId: String, uid: String) {
+        runCatching {
+            val chatRef = db.collection("chats").document(chatId)
+            val roomSnap = chatRef.get().await()
+            val room = roomSnap.toObject(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: return@runCatching
+            val msgsSnap = chatRef.collection("messages")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+            val messages = msgsSnap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val computed = ChatPreviewHelper.recomputePreviews(room, messages)
+            chatRef.update(
+                mapOf(
+                    "lastMessageText" to computed.lastMessageText,
+                    "lastMessageType" to computed.lastMessageType,
+                    "lastMessageSenderId" to computed.lastMessageSenderId,
+                    "lastMessageAt" to computed.lastMessageAt,
+                    "perUserLastMessageText" to computed.perUserLastMessageText,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
         }
     }
 
@@ -943,15 +1148,11 @@ class ChatRepository(
         return try {
             requireUid()
             val updatedSummaries = chatRoom.memberSummaries.toMutableMap()
-            updatedSummaries[profile.uid] = mapOf(
-                "displayName" to profile.displayName,
-                "username" to profile.username,
-                "photoUrl" to profile.photoUrl,
-                "onlineNow" to profile.onlineNow
-            )
+            updatedSummaries[profile.uid] = buildSummary(profile)
             db.document(path).update(
                 mapOf(
                     "memberUids" to FieldValue.arrayUnion(profile.uid),
+                    "leftMemberUids" to FieldValue.arrayRemove(profile.uid),
                     "memberSummaries" to updatedSummaries,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -968,21 +1169,482 @@ class ChatRepository(
     suspend fun removeGroupMember(chatRoom: ChatRoom, targetUid: String): Result<Unit> {
         val path = "chats/${chatRoom.id}"
         return try {
-            requireUid()
-            val updatedSummaries = chatRoom.memberSummaries.toMutableMap().apply { remove(targetUid) }
-            db.document(path).update(
-                mapOf(
-                    "memberUids" to FieldValue.arrayRemove(targetUid),
-                    "adminUids" to FieldValue.arrayRemove(targetUid),
-                    "memberSummaries" to updatedSummaries,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val uid = requireUid()
+            val docRef = db.document(path)
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val data = snap.data ?: throw IllegalStateException("Grup bulunamadı.")
+                val currentAdmins = (data["adminUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val currentMembers = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                if (uid !in currentAdmins) {
+                    throw IllegalStateException("Yalnızca grup yöneticileri üye çıkarabilir.")
+                }
+                if (targetUid == uid) {
+                    throw IllegalArgumentException("Kendinizi atmak yerine gruptan ayrıl seçeneğini kullanın.")
+                }
+                if (targetUid !in currentMembers) {
+                    return@runTransaction
+                }
+                val nextMembers = currentMembers.filter { it != targetUid }
+                val nextAdmins = currentAdmins.filter { it != targetUid }.ifEmpty { listOf(uid) }
+                val currentSummaries = (data["memberSummaries"] as? Map<*, *>)
+                    ?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { key -> key to v } }
+                    ?.toMap()
+                    ?.toMutableMap()
+                    ?: mutableMapOf()
+                currentSummaries.remove(targetUid)
+
+                val currentUnread = (data["unreadCounts"] as? Map<*, *>)
+                    ?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { key -> key to v } }
+                    ?.toMap()
+                    ?.toMutableMap()
+                    ?: mutableMapOf()
+                currentUnread.remove(targetUid)
+
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "memberUids" to nextMembers,
+                        "adminUids" to nextAdmins,
+                        "memberSummaries" to currentSummaries,
+                        "unreadCounts" to currentUnread,
+                        "pinnedByUids" to (((data["pinnedByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - targetUid),
+                        "archivedByUids" to (((data["archivedByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - targetUid),
+                        "mutedByUids" to (((data["mutedByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - targetUid),
+                        "hiddenByUids" to (((data["hiddenByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - targetUid),
+                        "typingUids" to (((data["typingUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - targetUid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveGroup(chatRoom: ChatRoom, deleteMessagesForMe: Boolean = false): Result<Unit> {
+        val path = "chats/${chatRoom.id}"
+        return try {
+            val uid = requireUid()
+            val docRef = db.document(path)
+
+            if (deleteMessagesForMe) {
+                val msgSnaps = docRef.collection("messages")
+                    .whereArrayContains("memberUids", uid)
+                    .get()
+                    .await()
+                val toDeleteIds = msgSnaps.documents.mapNotNull { msgDoc ->
+                    val deletedFor = (msgDoc.get("deletedForUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                    if (uid !in deletedFor) msgDoc.id else null
+                }
+                toDeleteIds.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { msgId ->
+                        batch.update(
+                            docRef.collection("messages").document(msgId),
+                            mapOf(
+                                "deletedForUids" to FieldValue.arrayUnion(uid),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    batch.commit().await()
+                }
+            }
+
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val data = snap.data ?: return@runTransaction
+                val chatType = data["chatType"] as? String ?: ChatType.DIRECT.name
+                if (chatType != ChatType.GROUP.name) {
+                    throw IllegalStateException("Yalnızca grup sohbetlerinden ayrılabilirsiniz.")
+                }
+                val currentMembers = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val currentLeftMembers = (data["leftMemberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+
+                if (uid !in currentMembers && uid !in currentLeftMembers) {
+                    return@runTransaction
+                }
+
+                val remainingMembers = currentMembers.filter { it != uid }
+                val nextLeftMembers = if (deleteMessagesForMe) {
+                    currentLeftMembers.filter { it != uid }
+                } else {
+                    (currentLeftMembers + uid).distinct()
+                }
+
+                if (remainingMembers.isEmpty() && nextLeftMembers.isEmpty()) {
+                    tx.delete(docRef)
+                    return@runTransaction
+                }
+
+                val currentAdmins = (data["adminUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val nextAdmins = if (remainingMembers.isEmpty()) {
+                    emptyList()
+                } else {
+                    currentAdmins.filter { it != uid }.ifEmpty { listOf(remainingMembers.first()) }
+                }
+
+                val currentSummaries = (data["memberSummaries"] as? Map<*, *>)
+                    ?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { key -> key to v } }
+                    ?.toMap()
+                    ?.toMutableMap()
+                    ?: mutableMapOf()
+                currentSummaries.remove(uid)
+
+                val currentUnread = (data["unreadCounts"] as? Map<*, *>)
+                    ?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { key -> key to v } }
+                    ?.toMap()
+                    ?.toMutableMap()
+                    ?: mutableMapOf()
+                currentUnread.remove(uid)
+
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "memberUids" to remainingMembers,
+                        "leftMemberUids" to nextLeftMembers,
+                        "adminUids" to nextAdmins,
+                        "memberSummaries" to currentSummaries,
+                        "unreadCounts" to currentUnread,
+                        "pinnedByUids" to (((data["pinnedByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - uid),
+                        "archivedByUids" to (((data["archivedByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - uid),
+                        "mutedByUids" to (((data["mutedByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - uid),
+                        "hiddenByUids" to (((data["hiddenByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - uid),
+                        "typingUids" to (((data["typingUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - uid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeLeftGroupFromList(chatRoom: ChatRoom): Result<Unit> {
+        val path = "chats/${chatRoom.id}"
+        return try {
+            val uid = requireUid()
+            val docRef = db.document(path)
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val data = snap.data ?: return@runTransaction
+                val currentMembers = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val currentLeft = (data["leftMemberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                if (uid in currentMembers || uid !in currentLeft) {
+                    return@runTransaction
+                }
+                val nextLeft = currentLeft.filter { it != uid }
+                if (currentMembers.isEmpty() && nextLeft.isEmpty()) {
+                    tx.delete(docRef)
+                } else {
+                    tx.update(
+                        docRef,
+                        mapOf(
+                            "leftMemberUids" to nextLeft,
+                            "pinnedByUids" to (((data["pinnedByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - uid),
+                            "archivedByUids" to (((data["archivedByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - uid),
+                            "mutedByUids" to (((data["mutedByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - uid),
+                            "hiddenByUids" to (((data["hiddenByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()) - uid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun ensureGroupInviteLink(chatRoom: ChatRoom): Result<String> {
+        val chatPath = "chats/${chatRoom.id}"
+        return try {
+            val uid = requireUid()
+            if (chatRoom.chatType != ChatType.GROUP.name) {
+                return Result.failure(IllegalStateException("Yalnızca grup sohbetleri için davet bağlantısı oluşturulabilir."))
+            }
+            if (uid !in chatRoom.adminUids) {
+                return Result.failure(IllegalStateException("Yalnızca grup yöneticileri davet bağlantısı oluşturabilir."))
+            }
+            val chatSnap = db.document(chatPath).get().await()
+            val currentName = (chatSnap.getString("groupName") ?: chatRoom.groupName).ifBlank { "Grup" }.take(80)
+            val currentDesc = (chatSnap.getString("groupDescription") ?: chatRoom.groupDescription).take(300)
+            val currentPhoto = (chatSnap.getString("groupPhotoUrl") ?: chatRoom.groupPhotoUrl)
+                .takeIf { it.length <= 350000 }
+                .orEmpty()
+            val memberCount = ((chatSnap.get("memberUids") as? List<*>)?.size ?: chatRoom.memberUids.size).coerceIn(0, 50)
+            val existingCode = chatSnap.getString("inviteCode").orEmpty().trim()
+            if (existingCode.length >= 8) {
+                val inviteRef = db.collection("group_invites").document(existingCode)
+                val inviteSnap = inviteRef.get().await()
+                if (inviteSnap.exists() && inviteSnap.getBoolean("active") == true) {
+                    runCatching {
+                        inviteRef.update(
+                            mapOf(
+                                "groupName" to currentName,
+                                "groupDescription" to currentDesc,
+                                "groupPhotoUrl" to currentPhoto,
+                                "memberCount" to memberCount,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                    return Result.success(existingCode)
+                }
+            }
+            val newCode = GroupInviteUtils.generateInviteCode()
+            val invitePayload = mapOf(
+                "inviteCode" to newCode,
+                "chatId" to chatRoom.id,
+                "groupName" to currentName,
+                "groupDescription" to currentDesc,
+                "groupPhotoUrl" to currentPhoto,
+                "createdBy" to uid,
+                "memberCount" to memberCount,
+                "active" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("group_invites").document(newCode).set(invitePayload).await()
+            db.document(chatPath).update(
+                mapOf(
+                    "inviteCode" to newCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(newCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, chatPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun regenerateGroupInviteLink(chatRoom: ChatRoom): Result<String> {
+        val chatPath = "chats/${chatRoom.id}"
+        return try {
+            val uid = requireUid()
+            if (chatRoom.chatType != ChatType.GROUP.name) {
+                return Result.failure(IllegalStateException("Yalnızca grup sohbetleri için davet bağlantısı yenilenebilir."))
+            }
+            if (uid !in chatRoom.adminUids) {
+                return Result.failure(IllegalStateException("Yalnızca grup yöneticileri davet bağlantısını yenileyebilir."))
+            }
+            val chatSnap = db.document(chatPath).get().await()
+            val oldCode = chatSnap.getString("inviteCode").orEmpty().trim()
+            val currentName = (chatSnap.getString("groupName") ?: chatRoom.groupName).ifBlank { "Grup" }.take(80)
+            val currentDesc = (chatSnap.getString("groupDescription") ?: chatRoom.groupDescription).take(300)
+            val currentPhoto = (chatSnap.getString("groupPhotoUrl") ?: chatRoom.groupPhotoUrl)
+                .takeIf { it.length <= 350000 }
+                .orEmpty()
+            val memberCount = ((chatSnap.get("memberUids") as? List<*>)?.size ?: chatRoom.memberUids.size).coerceIn(0, 50)
+
+            val newCode = GroupInviteUtils.generateInviteCode()
+            val invitePayload = mapOf(
+                "inviteCode" to newCode,
+                "chatId" to chatRoom.id,
+                "groupName" to currentName,
+                "groupDescription" to currentDesc,
+                "groupPhotoUrl" to currentPhoto,
+                "createdBy" to uid,
+                "memberCount" to memberCount,
+                "active" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("group_invites").document(newCode).set(invitePayload).await()
+            db.document(chatPath).update(
+                mapOf(
+                    "inviteCode" to newCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (oldCode.length >= 8 && oldCode != newCode) {
+                runCatching {
+                    db.collection("group_invites").document(oldCode).update(
+                        mapOf(
+                            "active" to false,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(newCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, chatPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeGroupInviteLink(chatRoom: ChatRoom): Result<Unit> {
+        val chatPath = "chats/${chatRoom.id}"
+        return try {
+            val uid = requireUid()
+            if (chatRoom.chatType != ChatType.GROUP.name) {
+                return Result.failure(IllegalStateException("Yalnızca grup sohbetlerinde davet bağlantısı kaldırılabilir."))
+            }
+            if (uid !in chatRoom.adminUids) {
+                return Result.failure(IllegalStateException("Yalnızca grup yöneticileri davet bağlantısını kaldırabilir."))
+            }
+            val chatSnap = db.document(chatPath).get().await()
+            val oldCode = chatSnap.getString("inviteCode").orEmpty().trim()
+            db.document(chatPath).update(
+                mapOf(
+                    "inviteCode" to "",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (oldCode.length >= 8) {
+                runCatching {
+                    db.collection("group_invites").document(oldCode).update(
+                        mapOf(
+                            "active" to false,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, chatPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun lookupGroupInvite(rawInput: String): Result<GroupInvite> {
+        val code = GroupInviteUtils.extractInviteCode(rawInput)
+            ?: return Result.failure(IllegalArgumentException("Geçersiz grup davet bağlantısı."))
+        val path = "group_invites/$code"
+        return try {
+            requireUid()
+            val snap = db.document(path).get().await()
+            if (!snap.exists()) {
+                return Result.failure(IllegalStateException("Bu davet bağlantısı bulunamadı."))
+            }
+            val invite = snap.toObject(GroupInvite::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.let { if (it.id.isBlank()) it.copy(id = code) else it }
+                ?: return Result.failure(IllegalStateException("Davet bilgileri okunamadı."))
+            if (!invite.active) {
+                return Result.failure(IllegalStateException("Bu davet bağlantısı artık aktif değil."))
+            }
+            Result.success(invite)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinGroupByInvite(inviteCode: String, currentProfile: PublicProfile): Result<String> {
+        val code = GroupInviteUtils.extractInviteCode(inviteCode)
+            ?: return Result.failure(IllegalArgumentException("Geçersiz grup davet bağlantısı."))
+        val invitePath = "group_invites/$code"
+        return try {
+            val uid = requireUid()
+            val inviteSnap = db.document(invitePath).get().await()
+            if (!inviteSnap.exists()) {
+                return Result.failure(IllegalStateException("Grup davet bağlantısı bulunamadı."))
+            }
+            val invite = inviteSnap.toObject(GroupInvite::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: return Result.failure(IllegalStateException("Davet bilgileri okunamadı."))
+            if (!invite.active || invite.chatId.isBlank()) {
+                return Result.failure(IllegalStateException("Bu davet bağlantısı devre dışı bırakılmış."))
+            }
+
+            val chatRef = db.collection("chats").document(invite.chatId)
+            db.runTransaction { tx ->
+                val chatSnap = tx.get(chatRef)
+                val data = chatSnap.data ?: throw IllegalStateException("Grup artık mevcut değil.")
+                val chatType = data["chatType"] as? String ?: ChatType.DIRECT.name
+                if (chatType != ChatType.GROUP.name) {
+                    throw IllegalStateException("Bu bağlantı bir grup sohbetine ait değil.")
+                }
+                val currentMembers = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val currentLeftMembers = (data["leftMemberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val currentHidden = (data["hiddenByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val currentAdmins = (data["adminUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+
+                val currentSummaries = (data["memberSummaries"] as? Map<*, *>)
+                    ?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { key -> key to v } }
+                    ?.toMap()
+                    ?.toMutableMap()
+                    ?: mutableMapOf()
+                currentSummaries[uid] = buildSummary(currentProfile)
+
+                val currentUnread = (data["unreadCounts"] as? Map<*, *>)
+                    ?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { key -> key to v } }
+                    ?.toMap()
+                    ?.toMutableMap()
+                    ?: mutableMapOf()
+
+                if (uid in currentMembers) {
+                    tx.update(
+                        chatRef,
+                        mapOf(
+                            "leftMemberUids" to currentLeftMembers.filter { it != uid },
+                            "hiddenByUids" to currentHidden.filter { it != uid },
+                            "memberSummaries" to currentSummaries,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    return@runTransaction
+                }
+
+                val activeRoomCode = (data["inviteCode"] as? String).orEmpty().trim()
+                if (activeRoomCode != code) {
+                    throw IllegalStateException("Bu davet bağlantısı yenilenmiş veya iptal edilmiş.")
+                }
+                if (currentMembers.size >= 50) {
+                    throw IllegalStateException("Bu grup maksimum 50 üye sınırına ulaşmış.")
+                }
+
+                val nextMembers = (currentMembers + uid).distinct()
+                val nextLeft = currentLeftMembers.filter { it != uid }
+                val nextAdmins = if (currentAdmins.isEmpty()) listOf(uid) else currentAdmins
+                currentUnread[uid] = 0L
+
+                tx.update(
+                    chatRef,
+                    mapOf(
+                        "memberUids" to nextMembers,
+                        "leftMemberUids" to nextLeft,
+                        "adminUids" to nextAdmins,
+                        "memberSummaries" to currentSummaries,
+                        "unreadCounts" to currentUnread,
+                        "hiddenByUids" to currentHidden.filter { it != uid },
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(invite.chatId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, invitePath)
             Result.failure(e)
         }
     }
@@ -1003,14 +1665,30 @@ class ChatRepository(
             if (uid !in chatRoom.adminUids) {
                 return Result.failure(IllegalStateException("Yalnızca grup yöneticileri grup bilgilerini düzenleyebilir."))
             }
+            val cleanName = trimmedName.take(80)
+            val cleanDesc = groupDescription.trim().take(300)
+            val cleanPhoto = groupPhotoUrl.takeIf { it.length <= 350000 }.orEmpty()
             db.document(path).update(
                 mapOf(
-                    "groupName" to trimmedName.take(80),
-                    "groupDescription" to groupDescription.trim().take(300),
-                    "groupPhotoUrl" to groupPhotoUrl,
+                    "groupName" to cleanName,
+                    "groupDescription" to cleanDesc,
+                    "groupPhotoUrl" to cleanPhoto,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            val inviteCode = chatRoom.inviteCode.trim()
+            if (inviteCode.length >= 8) {
+                runCatching {
+                    db.collection("group_invites").document(inviteCode).update(
+                        mapOf(
+                            "groupName" to cleanName,
+                            "groupDescription" to cleanDesc,
+                            "groupPhotoUrl" to cleanPhoto,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

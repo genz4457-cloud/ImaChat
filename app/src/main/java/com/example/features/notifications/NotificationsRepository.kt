@@ -81,7 +81,8 @@ class NotificationsRepository(
                     }
                 }
             }
-            if (firstError != null) Result.failure(firstError!!) else Result.success(Unit)
+            val failure = firstError
+            if (failure != null) Result.failure(failure) else Result.success(Unit)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             handleFirestoreError(e, OperationType.UPDATE, "notifications")
@@ -132,7 +133,8 @@ class NotificationsRepository(
                     }
                 }
             }
-            if (firstError != null) Result.failure(firstError!!) else Result.success(Unit)
+            val failure = firstError
+            if (failure != null) Result.failure(failure) else Result.success(Unit)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             handleFirestoreError(e, OperationType.DELETE, "notifications")

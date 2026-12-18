@@ -23,6 +23,7 @@
         "displayName": { "type": "string" },
         "bio": { "type": "string" },
         "photoUrl": { "type": "string" },
+        "photoUrls": { "type": "array", "items": { "type": "string" }, "maxItems": 3 },
         "coverUrl": { "type": "string" },
         "birthDate": { "type": "string" },
         "city": { "type": "string" },
@@ -34,6 +35,8 @@
         "followersCount": { "type": "integer" },
         "followingCount": { "type": "integer" },
         "accountFrozen": { "type": "boolean" },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "scheduledDeletionAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -50,6 +53,7 @@
         "displayName": { "type": "string" },
         "bio": { "type": "string" },
         "photoUrl": { "type": "string" },
+        "photoUrls": { "type": "array", "items": { "type": "string" }, "maxItems": 3 },
         "coverUrl": { "type": "string" },
         "city": { "type": "string" },
         "website": { "type": "string" },
@@ -61,6 +65,8 @@
         "followersCount": { "type": "integer" },
         "followingCount": { "type": "integer" },
         "accountFrozen": { "type": "boolean" },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "scheduledDeletionAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -153,8 +159,10 @@
         "groupName": { "type": "string" },
         "groupDescription": { "type": "string" },
         "groupPhotoUrl": { "type": "string" },
+        "inviteCode": { "type": "string" },
         "onlyAdminsCanMessage": { "type": "boolean" },
         "memberUids": { "type": "array" },
+        "leftMemberUids": { "type": "array" },
         "adminUids": { "type": "array" },
         "memberSummaries": { "type": "object" },
         "pinnedByUids": { "type": "array" },
@@ -164,6 +172,7 @@
         "typingUids": { "type": "array" },
         "unreadCounts": { "type": "object" },
         "lastMessageText": { "type": "string" },
+        "perUserLastMessageText": { "type": "object" },
         "lastMessageType": { "type": "string" },
         "lastMessageSenderId": { "type": "string" },
         "lastMessageAt": { "type": "string", "format": "date-time" },
@@ -171,6 +180,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["chatType", "createdBy", "memberUids", "adminUids", "pinnedByUids", "archivedByUids", "mutedByUids", "hiddenByUids", "typingUids", "createdAt", "updatedAt"]
+    },
+    "GroupInvite": {
+      "title": "GroupInvite",
+      "description": "Shareable group invite link metadata mapped by inviteCode.",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string" },
+        "chatId": { "type": "string" },
+        "groupName": { "type": "string" },
+        "groupDescription": { "type": "string" },
+        "groupPhotoUrl": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "memberCount": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteCode", "chatId", "groupName", "createdBy", "memberCount", "active", "createdAt", "updatedAt"]
     },
     "ChatMessage": {
       "title": "ChatMessage",
@@ -182,7 +209,7 @@
         "senderName": { "type": "string" },
         "memberUids": { "type": "array" },
         "text": { "type": "string" },
-        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "LOCATION", "GIF", "STATUS_SHARE", "STATUS_REPLY"] },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "AUDIO", "FILE", "POLL", "LOCATION", "GIF", "STATUS_SHARE", "STATUS_REPLY", "POST_SHARE"] },
         "mediaUrl": { "type": "string" },
         "mediaName": { "type": "string" },
         "mediaDurationSec": { "type": "integer" },
@@ -212,6 +239,13 @@
         "sharedStatusTextColorHex": { "type": "string" },
         "sharedStatusPollQuestion": { "type": "string" },
         "sharedStatusMusicTitle": { "type": "string" },
+        "sharedPostId": { "type": "string" },
+        "sharedPostAuthorUid": { "type": "string" },
+        "sharedPostAuthorName": { "type": "string" },
+        "sharedPostAuthorUsername": { "type": "string" },
+        "sharedPostTitle": { "type": "string" },
+        "sharedPostDescription": { "type": "string" },
+        "sharedPostImageUrl": { "type": "string" },
         "reactions": { "type": "object" },
         "deliveredToUids": { "type": "array" },
         "deliveredAtBy": { "type": "object" },
@@ -265,7 +299,10 @@
         "musicAudioUrl": { "type": "string" },
         "musicDurationSec": { "type": "integer" },
         "musicStartSec": { "type": "integer" },
-        "musicDisplayStyle": { "type": "string", "enum": ["GLASS_PILL", "ALBUM_CARD", "MINIMAL_TEXT", "HIDDEN"] },
+        "musicDisplayStyle": { "type": "string", "enum": ["COMPACT_CHIP", "GLASS_PILL", "ALBUM_CARD", "MINIMAL_TEXT", "HIDDEN"] },
+        "musicOffsetX": { "type": "number" },
+        "musicOffsetY": { "type": "number" },
+        "musicScale": { "type": "number" },
         "expiresAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -325,7 +362,7 @@
         "actorUsername": { "type": "string" },
         "actorDisplayName": { "type": "string" },
         "actorPhotoUrl": { "type": "string" },
-        "type": { "type": "string", "enum": ["MESSAGE", "GROUP", "FOLLOW_REQUEST", "NEW_FOLLOWER", "STATUS_LIKE", "STATUS_COMMENT"] },
+        "type": { "type": "string", "enum": ["MESSAGE", "GROUP", "FOLLOW_REQUEST", "NEW_FOLLOWER", "STATUS_LIKE", "STATUS_COMMENT", "POST_LIKE", "POST_COMMENT"] },
         "title": { "type": "string" },
         "body": { "type": "string" },
         "targetId": { "type": "string" },
@@ -366,10 +403,67 @@
         "imageUrls": { "type": "array" },
         "visibilityPublic": { "type": "boolean" },
         "audienceUids": { "type": "array" },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "sharesCount": { "type": "integer" },
+        "hideLikeCount": { "type": "boolean" },
+        "hideCommentCount": { "type": "boolean" },
+        "hideShareCount": { "type": "boolean" },
+        "allowComments": { "type": "boolean" },
+        "allowShare": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorUid", "authorUsername", "authorDisplayName", "title", "description", "imageUrls", "visibilityPublic", "audienceUids", "createdAt", "updatedAt"]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "Like record on a user profile post.",
+      "type": "object",
+      "properties": {
+        "likerUid": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "visibilityPublic": { "type": "boolean" },
+        "likerUsername": { "type": "string" },
+        "likerDisplayName": { "type": "string" },
+        "likerPhotoUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["likerUid", "authorUid", "visibilityPublic", "likerUsername", "createdAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment on a user profile post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "commenterUid": { "type": "string" },
+        "visibilityPublic": { "type": "boolean" },
+        "commenterUsername": { "type": "string" },
+        "commenterDisplayName": { "type": "string" },
+        "commenterPhotoUrl": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorUid", "commenterUid", "visibilityPublic", "commenterUsername", "text", "createdAt"]
+    },
+    "SavedPostItem": {
+      "title": "SavedPostItem",
+      "description": "Owner-only bookmark reference to a profile post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorDisplayName": { "type": "string" },
+        "authorPhotoUrl": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "coverImageUrl": { "type": "string" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorUid", "savedAt"]
     },
     "Channel": {
       "title": "Channel",
@@ -420,6 +514,7 @@
         "text": { "type": "string" },
         "mediaUrl": { "type": "string" },
         "reactionCounts": { "type": "object" },
+        "edited": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -470,6 +565,10 @@
       "schema": { "$ref": "#/entities/ChatRoom" },
       "description": "1:1 and group chat rooms."
     },
+    "/group_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/GroupInvite" },
+      "description": "Shareable group invite code metadata allowing link previews and joining."
+    },
     "/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Messages belonging to a chat room with denormalized memberUids."
@@ -501,6 +600,18 @@
     "/posts/{postId}": {
       "schema": { "$ref": "#/entities/ProfilePost" },
       "description": "User profile photo posts visible according to account privacy and follower status."
+    },
+    "/posts/{postId}/likes/{likerUid}": {
+      "schema": { "$ref": "#/entities/PostLike" },
+      "description": "Likes on a profile post."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Comments on a profile post."
+    },
+    "/users/{userId}/saved_posts/{postId}": {
+      "schema": { "$ref": "#/entities/SavedPostItem" },
+      "description": "Owner-only saved/bookmarked profile posts."
     },
     "/users/{userId}/channel_subscriptions/{channelId}": {
       "schema": { "$ref": "#/entities/ChannelSubscription" },

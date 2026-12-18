@@ -4,9 +4,9 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import java.io.File
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,8 +21,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +42,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
@@ -58,6 +61,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -67,14 +71,18 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Flag
@@ -84,6 +92,8 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -97,7 +107,9 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ShareLocation
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -109,9 +121,14 @@ import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -127,10 +144,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -144,17 +164,22 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -183,17 +208,23 @@ import com.example.core.util.ChatBackgroundConfig
 import com.example.core.util.ChatBackgroundMode
 import com.example.core.util.DateFormatUtils
 import com.example.core.util.GifStudioUtils
+import com.example.core.util.GroupInviteUtils
 import com.example.core.util.LocalAppearanceState
 import com.example.core.util.MediaUtils
 import com.example.core.util.ThemePreferences
 import com.example.core.util.VoicePlayerHelper
 import com.example.core.util.VoiceRecorderHelper
+import com.example.features.status.StatusAuthorGroup
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GradientIconBadge
+import com.example.ui.components.ImeAwareBackHandler
+import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.TonalActionIconButton
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
+import com.example.ui.components.imeAwareDialogProperties
+import com.example.ui.components.imeAwareModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.ErrorRed
@@ -217,9 +248,12 @@ fun ChatDetailScreen(
     allChats: List<ChatRoom>,
     directoryProfiles: List<PublicProfile>,
     activeStatusAuthorUids: Set<String> = emptySet(),
+    partnerStatusGroups: Map<String, StatusAuthorGroup> = emptyMap(),
     myFollowingUids: Set<String> = emptySet(),
     onBack: () -> Unit,
     onOpenUserProfile: (String) -> Unit,
+    onOpenPartnerStatus: (String) -> Unit = {},
+    onOpenGroupInviteLink: (String) -> Unit = {},
     onBlockUser: (PublicProfile) -> Unit,
     onReport: (String, String, String, String) -> Unit
 ) {
@@ -259,7 +293,8 @@ fun ChatDetailScreen(
 
     val isDirectChat = room?.chatType == ChatType.DIRECT.name && !isSelfChat
     val isGroupChat = room?.chatType == ChatType.GROUP.name
-    val isGroupAdmin = room != null && uid in room.adminUids
+    val isLeftGroupMember = isGroupChat && uid !in room.memberUids && uid in room.leftMemberUids
+    val isGroupAdmin = room != null && uid in room.adminUids && !isLeftGroupMember
     val isFollowingOther = otherProfile != null && otherProfile.uid in myFollowingUids
     val effectiveWhoCanMessage = when {
         otherProfile == null -> "EVERYONE"
@@ -272,8 +307,8 @@ fun ChatDetailScreen(
             (!otherProfile.allowMessageWithoutFollow && !isFollowingOther)
         )
     val isPrivateDirectNotice = isDirectChat && otherProfile?.privateAccount == true
-    val isGroupMessagingBlocked = isGroupChat && room?.onlyAdminsCanMessage == true && !isGroupAdmin
-    val canSendMessages = !isDirectMessagingBlocked && !isGroupMessagingBlocked
+    val isGroupMessagingBlocked = isGroupChat && room.onlyAdminsCanMessage && !isGroupAdmin
+    val canSendMessages = !isDirectMessagingBlocked && !isGroupMessagingBlocked && !isLeftGroupMember
 
     val scope = rememberCoroutineScope()
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -289,9 +324,11 @@ fun ChatDetailScreen(
     var highlightedMessageId by remember { mutableStateOf<String?>(null) }
     var reactionsSheetMessageId by remember { mutableStateOf<String?>(null) }
     var messageInfoTargetId by remember { mutableStateOf<String?>(null) }
-    var forwardMessageTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    var forwardMessageTargets by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var showSearchBar by rememberSaveable { mutableStateOf(false) }
     var messageSearchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedSearchDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showSearchDatePicker by remember { mutableStateOf(false) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showEmojiPanel by rememberSaveable { mutableStateOf(false) }
     var showGifSheet by remember { mutableStateOf(false) }
@@ -299,16 +336,29 @@ fun ChatDetailScreen(
     var showGroupMembersSheet by remember { mutableStateOf(false) }
     var showBackgroundSheet by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
+    var showVoiceCallComingSoonDialog by remember { mutableStateOf(false) }
     var reportTargetId by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reportTargetDetails by remember { mutableStateOf("") }
     var transferAdminTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var previewImageUrl by remember { mutableStateOf<String?>(null) }
-    var previewVideoData by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var kickMemberTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showLeaveGroupConfirm by remember { mutableStateOf(false) }
+    var previewImageState by remember { mutableStateOf<Triple<String, String, ChatMessage?>?>(null) }
+    var previewVideoState by remember { mutableStateOf<Triple<String, String, ChatMessage?>?>(null) }
+    var isDownloadingMedia by remember { mutableStateOf(false) }
+    var pendingGalleryDownload by remember { mutableStateOf<Triple<String, Boolean, String>?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var capturedCameraUri by remember { mutableStateOf<Uri?>(null) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val currentRoomState by rememberUpdatedState(room)
     val currentProfileState by rememberUpdatedState(myProfile)
+    val currentOnBack by rememberUpdatedState(onBack)
+
+    LaunchedEffect(room?.id, room?.memberUids, room?.leftMemberUids) {
+        val r = room
+        if (r != null && uid !in r.memberUids && uid !in r.leftMemberUids) {
+            currentOnBack()
+        }
+    }
 
     val listState = rememberLazyListState()
     val allMessages = (messagesState as? UiState.Success)?.data ?: emptyList()
@@ -327,10 +377,15 @@ fun ChatDetailScreen(
         }
     }
 
-    BackHandler {
+    ImeAwareBackHandler {
         when {
             isSelectionMode -> selectedMessageIds = emptySet()
             showEmojiPanel -> showEmojiPanel = false
+            showSearchBar -> {
+                showSearchBar = false
+                messageSearchQuery = ""
+                selectedSearchDateMillis = null
+            }
             else -> onBack()
         }
     }
@@ -495,26 +550,129 @@ fun ChatDetailScreen(
         }
     }
 
+    var pendingBatchGalleryDownload by remember { mutableStateOf<List<Triple<String, Boolean, String>>>(emptyList()) }
+
+    val executeBatchGalleryDownload: (List<Triple<String, Boolean, String>>) -> Unit = { items ->
+        if (!isDownloadingMedia && items.isNotEmpty()) {
+            isDownloadingMedia = true
+            scope.launch {
+                var savedCount = 0
+                var lastError: String? = null
+                withContext(Dispatchers.IO) {
+                    items.forEach { (url, isVideo, fileName) ->
+                        val res = MediaUtils.saveChatMediaToGallery(
+                            context = context,
+                            mediaUrl = url,
+                            isVideo = isVideo,
+                            suggestedName = fileName
+                        )
+                        if (res.isSuccess) {
+                            savedCount++
+                        } else {
+                            lastError = res.exceptionOrNull()?.message
+                        }
+                    }
+                }
+                isDownloadingMedia = false
+                val feedback = when {
+                    items.size == 1 && savedCount == 1 ->
+                        if (items.first().second) "Video galeriye kaydedildi" else "Fotoğraf galeriye kaydedildi"
+                    savedCount == items.size -> "$savedCount medya galeriye kaydedildi"
+                    savedCount > 0 -> "$savedCount / ${items.size} medya galeriye kaydedildi"
+                    else -> lastError ?: "Medya galeriye kaydedilemedi."
+                }
+                Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val galleryPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pendingSingle = pendingGalleryDownload
+        val pendingBatch = pendingBatchGalleryDownload
+        pendingGalleryDownload = null
+        pendingBatchGalleryDownload = emptyList()
+        if (granted) {
+            when {
+                pendingBatch.isNotEmpty() -> executeBatchGalleryDownload(pendingBatch)
+                pendingSingle != null -> executeBatchGalleryDownload(listOf(pendingSingle))
+            }
+        } else {
+            Toast.makeText(
+                context,
+                "Galeriye kaydetmek için depolama izni gerekli.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val triggerGalleryDownload: (String, Boolean, String) -> Unit = { url, isVideo, fileName ->
+        val item = Triple(url, isVideo, fileName)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            executeBatchGalleryDownload(listOf(item))
+        } else {
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+                executeBatchGalleryDownload(listOf(item))
+            } else {
+                pendingGalleryDownload = item
+                galleryPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+    }
+
+    val triggerBatchGalleryDownload: (List<Triple<String, Boolean, String>>) -> Unit = { items ->
+        if (items.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                executeBatchGalleryDownload(items)
+            } else {
+                val hasPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasPerm) {
+                    executeBatchGalleryDownload(items)
+                } else {
+                    pendingBatchGalleryDownload = items
+                    galleryPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                }
+            }
+        }
+    }
+
     // Mark read whenever messages update
-    LaunchedEffect(room, messagesState) {
+    LaunchedEffect(room, messagesState, isLeftGroupMember) {
+        if (isLeftGroupMember) return@LaunchedEffect
         val currentRoom = room ?: return@LaunchedEffect
         val msgs = (messagesState as? UiState.Success)?.data ?: return@LaunchedEffect
         chatViewModel.markRead(currentRoom, msgs, settings.readReceiptsEnabled)
     }
 
     LaunchedEffect(allMessages.size, allMessages.lastOrNull()?.id) {
-        if (allMessages.isNotEmpty() && messageSearchQuery.isBlank() && highlightedMessageId == null) {
+        if (allMessages.isNotEmpty() &&
+            messageSearchQuery.isBlank() &&
+            selectedSearchDateMillis == null &&
+            highlightedMessageId == null
+        ) {
             listState.animateScrollToItem(allMessages.size - 1)
         }
     }
 
     val otherUsername = if (isDirectChat) {
-        otherProfile?.username ?: (room?.memberSummaries?.get(otherUid)?.get("username") as? String)
+        otherProfile?.username ?: (room.memberSummaries[otherUid]?.get("username") as? String)
     } else null
     val headerTitle = room?.let { resolveChatTitle(it, uid, directoryProfiles, strings.selfChatDefaultTitle) } ?: strings.tabChat
-    val othersTyping = room?.typingUids?.any { it != uid } == true
-    val partnerHasActiveStatus = isDirectChat && otherUid != null && otherUid in activeStatusAuthorUids
+    val othersTyping = !isLeftGroupMember && room?.typingUids?.any { it != uid } == true
+    val partnerStatusGroup = if (isDirectChat && otherUid != null) partnerStatusGroups[otherUid] else null
+    val partnerHasUnseenStatus = partnerStatusGroup?.hasUnseen == true ||
+        (partnerStatusGroup == null && isDirectChat && otherUid != null && otherUid in activeStatusAuthorUids)
+    val partnerHasSeenStatus = partnerStatusGroup != null && !partnerStatusGroup.hasUnseen
     val headerSubtitle = when {
+        isLeftGroupMember -> "Gruptan ayrıldınız • Salt okunur"
         othersTyping -> strings.typing
         isSelfChat -> strings.selfChatSubtitle
         room?.chatType == ChatType.GROUP.name -> "Bilgi ve ayarlar için dokunun"
@@ -549,7 +707,74 @@ fun ChatDetailScreen(
                         )
                     },
                     actions = {
-                        if (selectedMessages.size == 1 && !selectedMessages.first().deletedForEveryone) {
+                        val batchCopyText = buildMultiMessageCopyText(selectedMessages)
+                        if (batchCopyText.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    val copiedLabel = if (selectedMessages.size > 1) {
+                                        "${selectedMessages.size} mesaj kopyalandı"
+                                    } else {
+                                        "Mesaj kopyalandı"
+                                    }
+                                    copyTextToClipboard(context, batchCopyText, copiedLabel)
+                                    selectedMessageIds = emptySet()
+                                },
+                                modifier = Modifier.testTag("selection_copy_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "Kopyala"
+                                )
+                            }
+                        }
+                        val downloadableSelected = selectedMessages.filter {
+                            !it.deletedForEveryone &&
+                                it.mediaUrl.isNotBlank() &&
+                                (it.messageType == MessageType.IMAGE.name ||
+                                    it.messageType == MessageType.VIDEO.name ||
+                                    it.messageType == MessageType.GIF.name)
+                        }
+                        if (downloadableSelected.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    triggerBatchGalleryDownload(
+                                        downloadableSelected.map { item ->
+                                            Triple(
+                                                item.mediaUrl,
+                                                item.messageType == MessageType.VIDEO.name,
+                                                item.mediaName
+                                            )
+                                        }
+                                    )
+                                    selectedMessageIds = emptySet()
+                                },
+                                enabled = !isDownloadingMedia,
+                                modifier = Modifier.testTag("selection_download_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Galeriye indir",
+                                    tint = PrimaryBlue
+                                )
+                            }
+                        }
+                        val forwardableSelected = selectedMessages.filter { !it.deletedForEveryone }
+                        if (forwardableSelected.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    forwardMessageTargets = forwardableSelected
+                                    selectedMessageIds = emptySet()
+                                },
+                                modifier = Modifier.testTag("selection_forward_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Forward,
+                                    contentDescription = strings.forward,
+                                    tint = PrimaryBlue
+                                )
+                            }
+                        }
+                        if (selectedMessages.size == 1 && !selectedMessages.first().deletedForEveryone && canSendMessages) {
                             IconButton(
                                 onClick = {
                                     replyTarget = selectedMessages.first()
@@ -601,32 +826,46 @@ fun ChatDetailScreen(
                     },
                     title = {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    when {
-                                        room?.chatType == ChatType.GROUP.name -> showGroupMembersSheet = true
-                                        isSelfChat -> showEditSelfChatSheet = true
-                                        otherUid != null -> onOpenUserProfile(otherUid)
-                                    }
-                                }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                                .testTag("chat_header_info_button")
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             UserAvatar(
                                 photoUrl = when {
-                                    isSelfChat -> room?.groupPhotoUrl?.ifBlank { myProfile?.photoUrl }
+                                    isSelfChat -> room.groupPhotoUrl.ifBlank { myProfile?.photoUrl }
                                     room?.chatType == ChatType.GROUP.name -> room.groupPhotoUrl
                                     else -> otherProfile?.photoUrl
                                 },
                                 displayName = headerTitle,
                                 size = 38.dp,
                                 isOnline = isDirectChat && otherProfile?.onlineNow == true,
-                                hasUnseenStory = partnerHasActiveStatus
+                                hasUnseenStory = partnerHasUnseenStatus,
+                                hasSeenStory = partnerHasSeenStatus,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        when {
+                                            isDirectChat && otherUid != null && partnerStatusGroup != null ->
+                                                onOpenPartnerStatus(otherUid)
+                                            room?.chatType == ChatType.GROUP.name -> showGroupMembersSheet = true
+                                            isSelfChat -> showEditSelfChatSheet = true
+                                            otherUid != null -> onOpenUserProfile(otherUid)
+                                        }
+                                    }
+                                    .testTag("chat_header_avatar_status_button")
                             )
                             Spacer(modifier = Modifier.width(10.dp))
-                            Column {
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        when {
+                                            room?.chatType == ChatType.GROUP.name -> showGroupMembersSheet = true
+                                            isSelfChat -> showEditSelfChatSheet = true
+                                            otherUid != null -> onOpenUserProfile(otherUid)
+                                        }
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("chat_header_info_button")
+                            ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = headerTitle,
@@ -651,6 +890,16 @@ fun ChatDetailScreen(
                         }
                     },
                     actions = {
+                        if (!isSelfChat) {
+                            TonalActionIconButton(
+                                icon = Icons.Rounded.Call,
+                                contentDescription = "Sesli Arama",
+                                tint = PrimaryBlue,
+                                containerColor = PrimaryBlue.copy(alpha = 0.12f),
+                                onClick = { showVoiceCallComingSoonDialog = true },
+                                modifier = Modifier.testTag("chat_voice_call_button")
+                            )
+                        }
                         TonalActionIconButton(
                             icon = Icons.Rounded.Search,
                             contentDescription = "Mesajlarda Ara",
@@ -689,7 +938,44 @@ fun ChatDetailScreen(
                                         leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                                         onClick = { showTopMenu = false; showEditSelfChatSheet = true }
                                     )
-                                } else if (otherProfile != null) {
+                                } else if (isGroupChat) {
+                                    DropdownMenuItem(
+                                        text = { Text("Grup Bilgisi ve Üyeler") },
+                                        leadingIcon = { Icon(Icons.Rounded.Group, contentDescription = null, tint = PrimaryBlue) },
+                                        onClick = { showTopMenu = false; showGroupMembersSheet = true }
+                                    )
+                                    if (isLeftGroupMember) {
+                                        DropdownMenuItem(
+                                            text = { Text("Sohbeti Listeden Kaldır", color = ErrorRed) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = null,
+                                                    tint = ErrorRed
+                                                )
+                                            },
+                                            onClick = {
+                                                showTopMenu = false
+                                                chatViewModel.removeLeftGroupFromList(room) { onBack() }
+                                            }
+                                        )
+                                    } else {
+                                        DropdownMenuItem(
+                                            text = { Text("Gruptan Ayrıl", color = ErrorRed) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.AutoMirrored.Rounded.ExitToApp,
+                                                    contentDescription = null,
+                                                    tint = ErrorRed
+                                                )
+                                            },
+                                            onClick = {
+                                                showTopMenu = false
+                                                showLeaveGroupConfirm = true
+                                            }
+                                        )
+                                    }
+                                } else if (isDirectChat && otherProfile != null) {
                                     DropdownMenuItem(
                                         text = { Text("Profili Görüntüle") },
                                         onClick = { showTopMenu = false; onOpenUserProfile(otherProfile.uid) }
@@ -733,20 +1019,141 @@ fun ChatDetailScreen(
                     .padding(innerPadding)
             ) {
             AnimatedVisibility(visible = showSearchBar) {
-                OutlinedTextField(
-                    value = messageSearchQuery,
-                    onValueChange = { messageSearchQuery = it },
-                    placeholder = { Text("Mesajlarda ara...") },
-                    trailingIcon = {
-                        IconButton(onClick = { messageSearchQuery = ""; showSearchBar = false }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Kapat")
+                val filteredCount = if (messagesState is UiState.Success) {
+                    ChatMessageSearchHelper.filterMessages(
+                        messages = (messagesState as UiState.Success<List<ChatMessage>>).data,
+                        query = messageSearchQuery,
+                        selectedUtcDateMillis = selectedSearchDateMillis
+                    ).size
+                } else 0
+                val todayMillis = remember { ChatMessageSearchHelper.localTodayUtcPickerMillis() }
+                val yesterdayMillis = remember { ChatMessageSearchHelper.localYesterdayUtcPickerMillis() }
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = messageSearchQuery,
+                            onValueChange = { messageSearchQuery = it },
+                            placeholder = { Text("Mesaj veya tarih ara (örn. 15.12.2026)...") },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = PrimaryBlue)
+                            },
+                            trailingIcon = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { showSearchDatePicker = true },
+                                        modifier = Modifier.testTag("chat_search_date_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CalendarMonth,
+                                            contentDescription = "Tarihe göre ara",
+                                            tint = if (selectedSearchDateMillis != null) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            messageSearchQuery = ""
+                                            selectedSearchDateMillis = null
+                                            showSearchBar = false
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Kapat")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("chat_message_search_input")
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = selectedSearchDateMillis != null,
+                                onClick = { showSearchDatePicker = true },
+                                label = {
+                                    Text(
+                                        selectedSearchDateMillis?.let {
+                                            ChatMessageSearchHelper.formatPickerDateLabel(it)
+                                        } ?: "Tarih Seç"
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.CalendarMonth,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                trailingIcon = if (selectedSearchDateMillis != null) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Tarihi temizle",
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable { selectedSearchDateMillis = null }
+                                        )
+                                    }
+                                } else null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryBlue.copy(alpha = 0.16f),
+                                    selectedLabelColor = PrimaryBlue
+                                )
+                            )
+                            FilterChip(
+                                selected = selectedSearchDateMillis == todayMillis,
+                                onClick = {
+                                    selectedSearchDateMillis = if (selectedSearchDateMillis == todayMillis) null else todayMillis
+                                },
+                                label = { Text("Bugün") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryBlue.copy(alpha = 0.16f),
+                                    selectedLabelColor = PrimaryBlue
+                                )
+                            )
+                            FilterChip(
+                                selected = selectedSearchDateMillis == yesterdayMillis,
+                                onClick = {
+                                    selectedSearchDateMillis = if (selectedSearchDateMillis == yesterdayMillis) null else yesterdayMillis
+                                },
+                                label = { Text("Dün") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryBlue.copy(alpha = 0.16f),
+                                    selectedLabelColor = PrimaryBlue
+                                )
+                            )
+                            if (messageSearchQuery.isNotBlank() || selectedSearchDateMillis != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = PrimaryBlue.copy(alpha = 0.10f)
+                                ) {
+                                    Text(
+                                        text = "$filteredCount mesaj",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PrimaryBlue,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
-                    },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                )
+                    }
+                }
             }
 
             if (isDirectChat && (isPrivateDirectNotice || isDirectMessagingBlocked)) {
@@ -849,6 +1256,10 @@ fun ChatDetailScreen(
                 }
             }
 
+            ChatSpecialDayBanner(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+
             Box(modifier = Modifier.weight(1f)) {
                 when (val state = messagesState) {
                     is UiState.Loading -> SkeletonListPlaceholder(count = 5)
@@ -860,17 +1271,21 @@ fun ChatDetailScreen(
                         )
                     }
                     is UiState.Success -> {
-                        val trimmedSearch = messageSearchQuery.trim()
-                        val filtered = state.data.filter {
-                            trimmedSearch.isEmpty() ||
-                                it.text.contains(trimmedSearch, ignoreCase = true) ||
-                                it.pollQuestion.contains(trimmedSearch, ignoreCase = true)
-                        }
+                        val filtered = ChatMessageSearchHelper.filterMessages(
+                            messages = state.data,
+                            query = messageSearchQuery,
+                            selectedUtcDateMillis = selectedSearchDateMillis
+                        )
+                        val hasSearchFilter = messageSearchQuery.isNotBlank() || selectedSearchDateMillis != null
                         if (filtered.isEmpty()) {
                             EmptyStateView(
-                                icon = Icons.AutoMirrored.Rounded.Send,
-                                title = "Henüz mesaj yok",
-                                subtitle = "İlk mesajı göndererek sohbeti başlatın.",
+                                icon = if (hasSearchFilter) Icons.Rounded.Search else Icons.AutoMirrored.Rounded.Send,
+                                title = if (hasSearchFilter) "Sonuç bulunamadı" else "Henüz mesaj yok",
+                                subtitle = if (hasSearchFilter) {
+                                    "Arama veya seçilen tarihle eşleşen mesaj bulunamadı."
+                                } else {
+                                    "İlk mesajı göndererek sohbeti başlatın."
+                                },
                                 modifier = Modifier.align(Alignment.Center)
                             )
                         } else {
@@ -1007,10 +1422,32 @@ fun ChatDetailScreen(
                                                             playingMessageId = if (isNowPlaying) msg.id else null
                                                         },
                                                         onVotePoll = { optIndex ->
-                                                            chatViewModel.votePoll(chatId, msg, optIndex)
+                                                            if (!isLeftGroupMember) {
+                                                                chatViewModel.votePoll(chatId, msg, optIndex)
+                                                            }
                                                         },
-                                                        onOpenImage = { url -> previewImageUrl = url },
-                                                        onOpenVideo = { url, title -> previewVideoData = url to title },
+                                                        onOpenImage = { url ->
+                                                            if (isSelectionMode) {
+                                                                selectedMessageIds = if (isSelected) {
+                                                                    selectedMessageIds - msg.id
+                                                                } else {
+                                                                    selectedMessageIds + msg.id
+                                                                }
+                                                            } else {
+                                                                previewImageState = Triple(url, msg.mediaName, msg)
+                                                            }
+                                                        },
+                                                        onOpenVideo = { url, title ->
+                                                            if (isSelectionMode) {
+                                                                selectedMessageIds = if (isSelected) {
+                                                                    selectedMessageIds - msg.id
+                                                                } else {
+                                                                    selectedMessageIds + msg.id
+                                                                }
+                                                            } else {
+                                                                previewVideoState = Triple(url, title, msg)
+                                                            }
+                                                        },
                                                         onOpenMedia = { url ->
                                                             try {
                                                                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -1036,6 +1473,14 @@ fun ChatDetailScreen(
                                                         },
                                                         onReactionsClick = {
                                                             reactionsSheetMessageId = msg.id
+                                                        },
+                                                        onOpenSharedPostAuthor = { authorUid ->
+                                                            if (authorUid.isNotBlank()) {
+                                                                onOpenUserProfile(authorUid)
+                                                            }
+                                                        },
+                                                        onOpenInviteLink = { link ->
+                                                            onOpenGroupInviteLink(link)
                                                         },
                                                         onTap = {
                                                             if (isSelectionMode) {
@@ -1106,6 +1551,7 @@ fun ChatDetailScreen(
                                             MessageType.GIF.name -> "🎞️ GIF"
                                             MessageType.STATUS_SHARE.name -> "📖 Paylaşılan durum"
                                             MessageType.STATUS_REPLY.name -> "💬 Durum yanıtı"
+                                            MessageType.POST_SHARE.name -> "🖼️ Paylaşılan gönderi"
                                             else -> ""
                                         }
                                     }
@@ -1398,21 +1844,30 @@ fun ChatDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("chat_read_only_banner"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = if (isGroupMessagingBlocked) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Lock,
+                            imageVector = when {
+                                isLeftGroupMember -> Icons.AutoMirrored.Rounded.ExitToApp
+                                isGroupMessagingBlocked -> Icons.Rounded.AdminPanelSettings
+                                else -> Icons.Rounded.Lock
+                            },
                             contentDescription = null,
-                            tint = ErrorRed,
+                            tint = if (isLeftGroupMember) MaterialTheme.colorScheme.onSurfaceVariant else ErrorRed,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = if (isGroupMessagingBlocked) strings.onlyAdminsCanMessageNotice else strings.messagingDisabledWarning,
+                            text = when {
+                                isLeftGroupMember -> "Bu gruptan ayrıldınız. Eski mesajları görebilirsiniz ancak mesaj gönderemez veya tepki koyamazsınız."
+                                isGroupMessagingBlocked -> strings.onlyAdminsCanMessageNotice
+                                else -> strings.messagingDisabledWarning
+                            },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = ErrorRed,
+                            color = if (isLeftGroupMember) MaterialTheme.colorScheme.onSurfaceVariant else ErrorRed,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -1485,7 +1940,7 @@ fun ChatDetailScreen(
         )
     }
 
-    if (showEditSelfChatSheet && isSelfChat && room != null) {
+    if (showEditSelfChatSheet && isSelfChat) {
         EditSelfChatSheet(
             currentTitle = headerTitle,
             currentPhotoUrl = room.groupPhotoUrl.ifBlank { myProfile?.photoUrl.orEmpty() },
@@ -1543,6 +1998,7 @@ fun ChatDetailScreen(
             onJumpToMessage = { targetMsg ->
                 showStarredSheet = false
                 messageSearchQuery = ""
+                selectedSearchDateMillis = null
                 showSearchBar = false
                 val targetIndex = allMessages.indexOfFirst { it.id == targetMsg.id }
                 if (targetIndex >= 0) {
@@ -1558,264 +2014,147 @@ fun ChatDetailScreen(
         )
     }
 
-    if (showBatchDeleteDialog && selectedMessageIds.isNotEmpty()) {
-        val selectedList = allMessages.filter { it.id in selectedMessageIds }
-        val mineDeletableIds = selectedList.filter { it.senderId == uid && !it.deletedForEveryone }.map { it.id }
+    if (showVoiceCallComingSoonDialog) {
         AlertDialog(
-            onDismissRequest = { showBatchDeleteDialog = false },
-            title = { Text(strings.deleteSelected) },
+            onDismissRequest = { showVoiceCallComingSoonDialog = false },
+            properties = imeAwareDialogProperties(),
+            icon = {
+                Surface(
+                    shape = CircleShape,
+                    color = PrimaryBlue.copy(alpha = 0.14f),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Call,
+                            contentDescription = null,
+                            tint = PrimaryBlue,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            },
+            title = {
+                Text(
+                    text = "Sesli Arama",
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
-                Text("${selectedList.size} mesaj seçildi. Nasıl silmek istersiniz?")
+                Text(
+                    text = "Çok yakında yayında.",
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
             },
             confirmButton = {
-                Column(horizontalAlignment = Alignment.End) {
-                    if (mineDeletableIds.isNotEmpty()) {
-                        TextButton(
-                            onClick = {
-                                chatViewModel.deleteMessagesForEveryone(chatId, mineDeletableIds)
-                                val othersIds = selectedList.filter { it.id !in mineDeletableIds }.map { it.id }
-                                if (othersIds.isNotEmpty()) {
-                                    chatViewModel.deleteMessagesForMe(chatId, othersIds)
-                                }
-                                selectedMessageIds = emptySet()
-                                showBatchDeleteDialog = false
-                            }
-                        ) {
-                            Text(
-                                text = if (mineDeletableIds.size == selectedList.size) {
-                                    strings.deleteForEveryone
-                                } else {
-                                    "${strings.deleteForEveryone} (${mineDeletableIds.size})"
-                                },
-                                color = ErrorRed
-                            )
-                        }
-                    }
-                    TextButton(
-                        onClick = {
-                            chatViewModel.deleteMessagesForMe(chatId, selectedList.map { it.id })
-                            selectedMessageIds = emptySet()
-                            showBatchDeleteDialog = false
-                        }
-                    ) {
-                        Text(strings.deleteForMe)
-                    }
+                Button(
+                    onClick = { showVoiceCallComingSoonDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                    modifier = Modifier.testTag("voice_call_coming_soon_ok_button")
+                ) {
+                    Text("Tamam")
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showBatchDeleteDialog = false }) {
-                    Text(strings.cancel)
+            modifier = Modifier.testTag("voice_call_coming_soon_dialog")
+        )
+    }
+
+    if (showBatchDeleteDialog && selectedMessageIds.isNotEmpty()) {
+        val selectedList = allMessages.filter { it.id in selectedMessageIds }
+        val mineDeletableIds = if (isLeftGroupMember) {
+            emptyList()
+        } else {
+            selectedList.filter { it.senderId == uid && !it.deletedForEveryone }.map { it.id }
+        }
+        BatchDeleteMessagesDialog(
+            selectedCount = selectedList.size,
+            mineDeletableCount = mineDeletableIds.size,
+            strings = strings,
+            onDeleteForEveryone = {
+                chatViewModel.deleteMessagesForEveryone(chatId, mineDeletableIds)
+                val othersIds = selectedList.filter { it.id !in mineDeletableIds }.map { it.id }
+                if (othersIds.isNotEmpty()) {
+                    chatViewModel.deleteMessagesForMe(chatId, othersIds)
                 }
-            }
+                selectedMessageIds = emptySet()
+                showBatchDeleteDialog = false
+            },
+            onDeleteForMe = {
+                chatViewModel.deleteMessagesForMe(chatId, selectedList.map { it.id })
+                selectedMessageIds = emptySet()
+                showBatchDeleteDialog = false
+            },
+            onDismiss = { showBatchDeleteDialog = false }
         )
     }
 
     if (selectedMessageForMenu != null) {
         val rawMsg = selectedMessageForMenu!!
         val msg = allMessages.firstOrNull { it.id == rawMsg.id } ?: rawMsg
-        val isMine = msg.senderId == uid
-        val isStarred = uid in msg.starredByUids
-        val myMenuReactions = parseUserReactionEmojis(msg.reactions[uid])
-        ModalBottomSheet(onDismissRequest = { selectedMessageForMenu = null }) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    listOf("👍", "❤️", "😂", "😮", "😢", "🔥", "👏").forEach { emoji ->
-                        val reacted = emoji in myMenuReactions
-                        Surface(
-                            onClick = {
-                                chatViewModel.toggleReaction(chatId, msg, emoji)
-                            },
-                            shape = CircleShape,
-                            color = if (reacted) PrimaryBlue.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceVariant,
-                            border = if (reacted) BorderStroke(1.5.dp, PrimaryBlue) else null,
-                            modifier = Modifier.size(46.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(emoji, fontSize = 22.sp)
-                            }
-                        }
-                    }
+        val copyableText = extractCopyableMessageText(msg)
+        ChatMessageActionSheet(
+            message = msg,
+            currentUid = uid,
+            isLeftGroupMember = isLeftGroupMember,
+            canSendMessages = canSendMessages,
+            copyableText = copyableText,
+            strings = strings,
+            onDismiss = { selectedMessageForMenu = null },
+            onToggleReaction = { emoji ->
+                chatViewModel.toggleReaction(chatId, msg, emoji)
+            },
+            onOpenInfo = {
+                messageInfoTargetId = msg.id
+                selectedMessageForMenu = null
+            },
+            onForward = {
+                forwardMessageTargets = listOf(msg)
+                selectedMessageForMenu = null
+            },
+            onOpenFile = {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(msg.mediaUrl)))
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Dosya açılamadı.", Toast.LENGTH_SHORT).show()
                 }
-                // Quick delivery & read summary strip inside message menu
-                val otherReaders = msg.readByUids.filter { it != msg.senderId }
-                val otherDelivered = msg.deliveredToUids.filter { it != msg.senderId }
-                val quickStatusText = when {
-                    otherReaders.isNotEmpty() -> {
-                        val firstReadTs = otherReaders.mapNotNull { msg.readAtBy[it] }.maxByOrNull { it.seconds }
-                        if (firstReadTs != null) "Görüldü: ${DateFormatUtils.formatFullDateTime(firstReadTs)}"
-                        else "Görüldü (${otherReaders.size})"
-                    }
-                    otherDelivered.isNotEmpty() -> {
-                        val firstDelTs = otherDelivered.mapNotNull { msg.deliveredAtBy[it] }.maxByOrNull { it.seconds }
-                        if (firstDelTs != null) "İletildi: ${DateFormatUtils.formatFullDateTime(firstDelTs)}"
-                        else "İletildi (${otherDelivered.size})"
-                    }
-                    else -> "Gönderildi: ${DateFormatUtils.formatFullDateTime(msg.createdAt)}"
-                }
-                Surface(
-                    onClick = {
-                        messageInfoTargetId = msg.id
-                        selectedMessageForMenu = null
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .testTag("message_info_summary_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = if (otherReaders.isNotEmpty() || otherDelivered.isNotEmpty()) {
-                                    Icons.Rounded.DoneAll
-                                } else {
-                                    Icons.Rounded.Done
-                                },
-                                contentDescription = null,
-                                tint = if (otherReaders.isNotEmpty()) Turquoise else PrimaryBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = quickStatusText,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Gönderilme, iletilme ve görülme detayları",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = "Mesaj Bilgisi",
-                            tint = PrimaryBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                DropdownMenuItem(
-                    text = { Text("Mesaj Bilgisi") },
-                    leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null, tint = PrimaryBlue) },
-                    onClick = {
-                        messageInfoTargetId = msg.id
-                        selectedMessageForMenu = null
-                    },
-                    modifier = Modifier.testTag("message_info_menu_item")
-                )
-                if (msg.reactions.isNotEmpty()) {
-                    DropdownMenuItem(
-                        text = { Text(strings.reactionsTitle) },
-                        leadingIcon = { Icon(Icons.Rounded.AddReaction, contentDescription = null, tint = PrimaryBlue) },
-                        onClick = {
-                            reactionsSheetMessageId = msg.id
-                            selectedMessageForMenu = null
-                        }
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text(strings.reply) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = null) },
-                    onClick = {
-                        replyTarget = msg
-                        selectedMessageForMenu = null
-                    }
-                )
-                if (!msg.deletedForEveryone) {
-                    DropdownMenuItem(
-                        text = { Text(if (isStarred) strings.unstarMessage else strings.starMessage) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (isStarred) Icons.Rounded.StarOutline else Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = Color(0xFFF59E0B)
-                            )
-                        },
-                        onClick = {
-                            chatViewModel.toggleStarMessage(chatId, msg)
-                            selectedMessageForMenu = null
-                        }
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text(strings.selectMessages) },
-                    leadingIcon = { Icon(Icons.Rounded.CheckCircleOutline, contentDescription = null) },
-                    onClick = {
-                        selectedMessageIds = setOf(msg.id)
-                        selectedMessageForMenu = null
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text(strings.forward) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Forward, contentDescription = null) },
-                    onClick = {
-                        forwardMessageTarget = msg
-                        selectedMessageForMenu = null
-                    }
-                )
-                if (isMine && !msg.deletedForEveryone && msg.messageType == MessageType.TEXT.name) {
-                    DropdownMenuItem(
-                        text = { Text(strings.edit) },
-                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                        onClick = {
-                            editingMessage = msg
-                            inputText = msg.text
-                            selectedMessageForMenu = null
-                        }
-                    )
-                }
-                if (isMine && !msg.deletedForEveryone) {
-                    DropdownMenuItem(
-                        text = { Text(strings.deleteForEveryone, color = MaterialTheme.colorScheme.error) },
-                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                        onClick = {
-                            chatViewModel.deleteForEveryone(chatId, msg.id)
-                            selectedMessageForMenu = null
-                        }
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text(strings.deleteForMe) },
-                    leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
-                    onClick = {
-                        chatViewModel.deleteForMe(chatId, msg.id)
-                        selectedMessageForMenu = null
-                    }
-                )
-                if (!isMine) {
-                    DropdownMenuItem(
-                        text = { Text(strings.report) },
-                        leadingIcon = { Icon(Icons.Rounded.Flag, contentDescription = null) },
-                        onClick = {
-                            reportTargetDetails = "Gönderen UID: ${msg.senderId} | Gönderen: ${msg.senderName} | Mesaj: ${msg.text.take(180)}"
-                            reportTargetId = msg.id to "MESSAGE"
-                            selectedMessageForMenu = null
-                        }
-                    )
-                }
-                Spacer(modifier = Modifier.height(16.dp))
+                selectedMessageForMenu = null
+            },
+            onCopy = {
+                copyTextToClipboard(context, copyableText)
+                selectedMessageForMenu = null
+            },
+            onDownloadMedia = {
+                triggerGalleryDownload(msg.mediaUrl, msg.messageType == MessageType.VIDEO.name, msg.mediaName)
+                selectedMessageForMenu = null
+            },
+            onOpenReactions = {
+                reactionsSheetMessageId = msg.id
+                selectedMessageForMenu = null
+            },
+            onReply = {
+                replyTarget = msg
+                selectedMessageForMenu = null
+            },
+            onToggleStar = {
+                chatViewModel.toggleStarMessage(chatId, msg)
+                selectedMessageForMenu = null
+            },
+            onSelectMessages = {
+                selectedMessageIds = setOf(msg.id)
+                selectedMessageForMenu = null
+            },
+            onEdit = {
+                editingMessage = msg
+                inputText = msg.text
+                selectedMessageForMenu = null
+            },
+            onReport = {
+                reportTargetDetails = "Gönderen UID: ${msg.senderId} | Gönderen: ${msg.senderName} | Mesaj: ${msg.text.take(180)}"
+                reportTargetId = msg.id to "MESSAGE"
+                selectedMessageForMenu = null
             }
-        }
+        )
     }
 
     if (messageInfoTargetId != null) {
@@ -1852,7 +2191,9 @@ fun ChatDetailScreen(
                 directoryProfiles = directoryProfiles,
                 memberSummaries = room?.memberSummaries.orEmpty(),
                 onToggleReaction = { emoji ->
-                    chatViewModel.toggleReaction(chatId, liveMsg, emoji)
+                    if (!isLeftGroupMember) {
+                        chatViewModel.toggleReaction(chatId, liveMsg, emoji)
+                    }
                 },
                 onOpenProfile = { targetUid ->
                     reactionsSheetMessageId = null
@@ -1865,40 +2206,28 @@ fun ChatDetailScreen(
         }
     }
 
-    if (forwardMessageTarget != null) {
-        val targetMsg = forwardMessageTarget!!
-        AlertDialog(
-            onDismissRequest = { forwardMessageTarget = null },
-            title = { Text("Mesajı İlet") },
-            text = {
-                val forwardListState = rememberLazyListState()
-                LazyColumn(
-                    state = forwardListState,
-                    modifier = Modifier
-                        .height(260.dp)
-                        .lazyListScrollbar(forwardListState)
-                ) {
-                    itemsIndexed(allChats.filter { it.id != chatId }) { _, targetRoom ->
-                        val name = resolveChatTitle(targetRoom, uid, directoryProfiles)
-                        Surface(
-                            onClick = {
-                                myProfile?.let { chatViewModel.forwardMessage(targetRoom, it, targetMsg) }
-                                forwardMessageTarget = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = name,
-                                style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp)
-                            )
-                        }
-                    }
+    if (forwardMessageTargets.isNotEmpty()) {
+        ForwardMessageSheet(
+            messagesCount = forwardMessageTargets.size,
+            currentChatId = chatId,
+            currentUserId = uid,
+            allChats = allChats,
+            directoryProfiles = directoryProfiles,
+            onForwardToChat = { targetRoom ->
+                val sender = myProfile
+                if (sender != null) {
+                    chatViewModel.forwardMessagesToChat(targetRoom, sender, forwardMessageTargets)
                 }
+                forwardMessageTargets = emptyList()
             },
-            confirmButton = {
-                TextButton(onClick = { forwardMessageTarget = null }) { Text(strings.close) }
-            }
+            onForwardToUser = { targetUser ->
+                val sender = myProfile
+                if (sender != null) {
+                    chatViewModel.forwardMessagesToUser(sender, targetUser, forwardMessageTargets)
+                }
+                forwardMessageTargets = emptyList()
+            },
+            onDismiss = { forwardMessageTargets = emptyList() }
         )
     }
 
@@ -1922,7 +2251,8 @@ fun ChatDetailScreen(
     }
 
     if (showGroupMembersSheet && room != null) {
-        val isAdmin = uid in room.adminUids
+        val clipboardManager = LocalClipboardManager.current
+        val isAdmin = uid in room.adminUids && !isLeftGroupMember
         val nonMembers = directoryProfiles.filter { it.uid !in room.memberUids }
         var isEditingInfo by remember(room.id) { mutableStateOf(false) }
         var editName by remember(room.groupName) { mutableStateOf(room.groupName) }
@@ -1952,7 +2282,11 @@ fun ChatDetailScreen(
         }
         val sheetScrollState = rememberScrollState()
 
-        ModalBottomSheet(onDismissRequest = { showGroupMembersSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showGroupMembersSheet = false },
+            properties = imeAwareModalSheetProperties()
+        ) {
+            ImeDismissOnBackEffect()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2182,6 +2516,139 @@ fun ChatDetailScreen(
                     }
                 }
 
+                if (isAdmin) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val inviteUrl = if (room.inviteCode.isNotBlank()) {
+                        GroupInviteUtils.buildInviteUrl(room.inviteCode)
+                    } else ""
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = PrimaryBlue.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.22f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Link,
+                                    contentDescription = null,
+                                    tint = PrimaryBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Grup Davet Bağlantısı",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (inviteUrl.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = inviteUrl,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PrimaryBlue,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(inviteUrl))
+                                            Toast.makeText(context, "Davet bağlantısı kopyalandı", Toast.LENGTH_SHORT).show()
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("group_invite_copy_button")
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Kopyala", maxLines = 1)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val shareText = "${room.groupName.ifBlank { "İmaChat Grubu" }} grubuna katıl: $inviteUrl"
+                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, shareText)
+                                            }
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(sendIntent, "Grup Davetini Paylaş"))
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("group_invite_share_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Paylaş", maxLines = 1)
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    TextButton(
+                                        onClick = { chatViewModel.regenerateGroupInviteLink(room) },
+                                        modifier = Modifier.testTag("group_invite_regenerate_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Yenile")
+                                    }
+                                    TextButton(
+                                        onClick = { chatViewModel.revokeGroupInviteLink(room) },
+                                        colors = ButtonDefaults.textButtonColors(contentColor = ErrorRed),
+                                        modifier = Modifier.testTag("group_invite_revoke_button")
+                                    ) {
+                                        Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("İptal Et")
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "Bağlantı oluşturarak diğer kullanıcıların gruba kolayca katılmasını sağlayabilirsiniz.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = { chatViewModel.ensureGroupInviteLink(room) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("group_invite_create_button")
+                                ) {
+                                    Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Davet Bağlantısı Oluştur")
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(16.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 Spacer(modifier = Modifier.height(12.dp))
@@ -2255,8 +2722,15 @@ fun ChatDetailScreen(
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(strings.transferAdmin, style = MaterialTheme.typography.labelMedium)
                                 }
-                                IconButton(onClick = { chatViewModel.removeGroupMember(room, memberUid) }) {
-                                    Icon(Icons.Rounded.PersonRemove, contentDescription = "Üyeyi çıkar")
+                                IconButton(
+                                    onClick = { kickMemberTarget = memberUid to name },
+                                    modifier = Modifier.testTag("kick_member_$memberUid")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.PersonRemove,
+                                        contentDescription = "Gruptan at",
+                                        tint = ErrorRed
+                                    )
                                 }
                             }
                         }
@@ -2285,9 +2759,143 @@ fun ChatDetailScreen(
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(16.dp))
+                OutlinedButton(
+                    onClick = {
+                        showGroupMembersSheet = false
+                        if (isLeftGroupMember) {
+                            chatViewModel.removeLeftGroupFromList(room) { onBack() }
+                        } else {
+                            showLeaveGroupConfirm = true
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.55f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("group_leave_button")
+                ) {
+                    Icon(
+                        imageVector = if (isLeftGroupMember) Icons.Rounded.DeleteOutline else Icons.AutoMirrored.Rounded.ExitToApp,
+                        contentDescription = null,
+                        tint = ErrorRed,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isLeftGroupMember) "Sohbeti Listeden Kaldır" else "Gruptan Ayrıl",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
+    }
+
+    if (kickMemberTarget != null && room != null) {
+        val (targetUid, targetName) = kickMemberTarget!!
+        AlertDialog(
+            onDismissRequest = { kickMemberTarget = null },
+            title = { Text("Üyeyi Gruptan At") },
+            text = { Text("$targetName kullanıcısını bu gruptan atmak istiyor musunuz?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        chatViewModel.removeGroupMember(room, targetUid)
+                        kickMemberTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorRed)
+                ) {
+                    Text("Gruptan At")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { kickMemberTarget = null }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showLeaveGroupConfirm && room != null && isGroupChat && !isLeftGroupMember) {
+        val isLastMember = room.memberUids.size <= 1
+        AlertDialog(
+            onDismissRequest = { showLeaveGroupConfirm = false },
+            title = { Text("Gruptan Ayrıl") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = when {
+                            isLastMember -> "Grubun son aktif üyesisiniz. Nasıl ayrılmak istediğinizi seçin:"
+                            isGroupAdmin && room.adminUids.size <= 1 -> "Gruptan ayrıldığınızda yöneticilik diğer bir üyeye devredilecektir. Nasıl ayrılmak istersiniz?"
+                            else -> "${room.groupName.ifBlank { "Bu grup" }} grubundan nasıl ayrılmak istediğinizi seçin:"
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Surface(
+                        onClick = {
+                            showLeaveGroupConfirm = false
+                            chatViewModel.leaveGroup(room, deleteMessagesForMe = false)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = PrimaryBlue.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("leave_group_only_button")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Sadece Gruptan Ayrıl",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue
+                            )
+                            Text(
+                                text = "Eski mesajları görmeye devam edersiniz ancak mesaj gönderemez veya tepki koyamazsınız.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            showLeaveGroupConfirm = false
+                            chatViewModel.leaveGroup(room, deleteMessagesForMe = true) { onBack() }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = ErrorRed.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.32f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("leave_group_delete_messages_button")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Gruptan Ayrıl ve Tüm Mesajları Sil",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ErrorRed
+                            )
+                            Text(
+                                text = "Tüm eski mesajlar sizin için silinir ve gruptan tamamen ayrılırsınız.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLeaveGroupConfirm = false }) { Text(strings.cancel) }
+            }
+        )
     }
 
     if (transferAdminTarget != null && room != null) {
@@ -2322,14 +2930,18 @@ fun ChatDetailScreen(
         var reason by remember { mutableStateOf("Uygunsuz içerik") }
         AlertDialog(
             onDismissRequest = { reportTargetId = null },
+            properties = imeAwareDialogProperties(),
             title = { Text("Raporla") },
             text = {
-                OutlinedTextField(
-                    value = reason,
-                    onValueChange = { reason = it },
-                    label = { Text("Rapor nedeni") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column {
+                    ImeDismissOnBackEffect()
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text("Rapor nedeni") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             },
             confirmButton = {
                 Button(onClick = {
@@ -2347,46 +2959,146 @@ fun ChatDetailScreen(
         )
     }
 
-    if (previewImageUrl != null) {
+    previewImageState?.let { (imageUrl, imageName, sourceMessage) ->
+        var zoomScale by remember(imageUrl) { mutableFloatStateOf(1f) }
+        var panOffset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
         Dialog(
-            onDismissRequest = { previewImageUrl = null },
+            onDismissRequest = { previewImageState = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.94f))
-                    .clickable { previewImageUrl = null },
+                    .safeDrawingPadding()
+                    .pointerInput(imageUrl) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val (nextScale, nextX, nextY) = ChatMediaControlsHelper.applyManualPhotoTransform(
+                                currentScale = zoomScale,
+                                currentOffsetX = panOffset.x,
+                                currentOffsetY = panOffset.y,
+                                zoomChange = zoom,
+                                panX = pan.x,
+                                panY = pan.y
+                            )
+                            zoomScale = nextScale
+                            panOffset = Offset(nextX, nextY)
+                        }
+                    }
+                    .testTag("image_preview_dialog"),
                 contentAlignment = Alignment.Center
             ) {
-                val previewModel = remember(previewImageUrl) {
-                    GifStudioUtils.toCoilGifModel(previewImageUrl!!)
+                val previewModel = remember(imageUrl) {
+                    GifStudioUtils.toCoilGifModel(imageUrl)
                 }
                 AsyncImage(
                     model = previewModel,
                     contentDescription = strings.photo,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .padding(16.dp)
+                        .graphicsLayer {
+                            scaleX = zoomScale
+                            scaleY = zoomScale
+                            translationX = panOffset.x
+                            translationY = panOffset.y
+                        }
                 )
-                IconButton(
-                    onClick = { previewImageUrl = null },
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(16.dp)
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = Color.White)
+                    if (sourceMessage != null && !sourceMessage.deletedForEveryone) {
+                        Surface(
+                            onClick = {
+                                previewImageState = null
+                                forwardMessageTargets = listOf(sourceMessage)
+                            },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.58f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("image_preview_forward_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Forward,
+                                    contentDescription = strings.forward,
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            if (!isDownloadingMedia) {
+                                triggerGalleryDownload(imageUrl, false, imageName)
+                            }
+                        },
+                        enabled = !isDownloadingMedia,
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.58f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("image_preview_download_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isDownloadingMedia) {
+                                CircularProgressIndicator(
+                                    color = Turquoise,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Galeriye indir",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        onClick = { previewImageState = null },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.58f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("image_preview_close_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = strings.close,
+                                tint = Color.White
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 
-    previewVideoData?.let { (videoUrl, videoTitle) ->
+    previewVideoState?.let { (videoUrl, videoTitle, sourceMessage) ->
         InAppVideoPlayerDialog(
             videoUrl = videoUrl,
             videoTitle = videoTitle,
-            onDismiss = { previewVideoData = null }
+            onDismiss = { previewVideoState = null },
+            onDownloadClick = { triggerGalleryDownload(videoUrl, true, videoTitle) },
+            onForwardClick = if (sourceMessage != null && !sourceMessage.deletedForEveryone) {
+                {
+                    previewVideoState = null
+                    forwardMessageTargets = listOf(sourceMessage)
+                }
+            } else null,
+            isDownloading = isDownloadingMedia
         )
     }
 
@@ -2447,6 +3159,33 @@ fun ChatDetailScreen(
             },
             onDismiss = { showBackgroundSheet = false }
         )
+    }
+
+    if (showSearchDatePicker) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = selectedSearchDateMillis ?: ChatMessageSearchHelper.localTodayUtcPickerMillis()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showSearchDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        selectedSearchDateMillis = pickerState.selectedDateMillis
+                        showSearchDatePicker = false
+                    },
+                    modifier = Modifier.testTag("chat_search_date_confirm_button")
+                ) {
+                    Text("Seç")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSearchDatePicker = false }) {
+                    Text(strings.cancel)
+                }
+            }
+        ) {
+            DatePicker(state = pickerState)
+        }
     }
 }
 
@@ -2549,6 +3288,8 @@ private fun MessageBubble(
     onOpenMap: (Double, Double, String) -> Unit,
     onStopLiveLocation: () -> Unit,
     onReactionsClick: () -> Unit,
+    onOpenSharedPostAuthor: (String) -> Unit = {},
+    onOpenInviteLink: (String) -> Unit = {},
     onTap: () -> Unit,
     onLongPress: () -> Unit
 ) {
@@ -2647,13 +3388,31 @@ private fun MessageBubble(
                             }
                         }
                         if (message.forwardedFrom.isNotBlank()) {
-                            Text(
-                                text = "İletildi • ${message.forwardedFrom}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontStyle = FontStyle.Italic,
-                                color = contentColor.copy(alpha = 0.82f),
-                                modifier = Modifier.padding(bottom = 3.dp)
-                            )
+                            Surface(
+                                color = if (isMine) Color.White.copy(alpha = 0.16f) else PrimaryBlue.copy(alpha = 0.11f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.padding(bottom = 5.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Forward,
+                                        contentDescription = "İletildi",
+                                        tint = if (isMine) Color.White.copy(alpha = 0.92f) else PrimaryBlue,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "İletildi",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontStyle = FontStyle.Italic,
+                                        color = if (isMine) Color.White.copy(alpha = 0.96f) else PrimaryBlue
+                                    )
+                                }
+                            }
                         }
                         if (message.replyToText.isNotBlank()) {
                             Surface(
@@ -2728,7 +3487,10 @@ private fun MessageBubble(
                                             .height(215.dp)
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(contentColor.copy(alpha = 0.08f))
-                                            .clickable { onOpenImage(message.mediaUrl) }
+                                            .combinedClickable(
+                                                onClick = { onOpenImage(message.mediaUrl) },
+                                                onLongClick = onLongPress
+                                            )
                                     ) {
                                         AsyncImage(
                                             model = ImageRequest.Builder(LocalContext.current)
@@ -2754,7 +3516,10 @@ private fun MessageBubble(
                                             .height(215.dp)
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(Color.Black.copy(alpha = 0.08f))
-                                            .clickable { onOpenImage(message.mediaUrl) }
+                                            .combinedClickable(
+                                                onClick = { onOpenImage(message.mediaUrl) },
+                                                onLongClick = onLongPress
+                                            )
                                     ) {
                                         AsyncImage(
                                             model = gifModel,
@@ -2787,7 +3552,8 @@ private fun MessageBubble(
                                         mediaUrl = message.mediaUrl,
                                         mediaName = message.mediaName,
                                         durationSec = message.mediaDurationSec,
-                                        onClick = { onOpenVideo(message.mediaUrl, message.mediaName) }
+                                        onClick = { onOpenVideo(message.mediaUrl, message.mediaName) },
+                                        onLongClick = onLongPress
                                     )
                                     if (message.text.isNotBlank()) {
                                         Spacer(modifier = Modifier.height(6.dp))
@@ -2832,10 +3598,15 @@ private fun MessageBubble(
                                 }
                                 MessageType.FILE.name -> {
                                     Surface(
-                                        onClick = { onOpenMedia(message.mediaUrl) },
                                         color = contentColor.copy(alpha = 0.14f),
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .combinedClickable(
+                                                onClick = onTap,
+                                                onLongClick = onLongPress
+                                            )
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(12.dp),
@@ -2881,17 +3652,89 @@ private fun MessageBubble(
                                         Spacer(modifier = Modifier.height(6.dp))
                                     }
                                 }
+                                MessageType.POST_SHARE.name -> {
+                                    PostPreviewMessageCard(
+                                        message = message,
+                                        isMine = isMine,
+                                        contentColor = contentColor,
+                                        onOpenImage = onOpenImage,
+                                        onOpenAuthor = {
+                                            if (message.sharedPostAuthorUid.isNotBlank()) {
+                                                onOpenSharedPostAuthor(message.sharedPostAuthorUid)
+                                            }
+                                        }
+                                    )
+                                    if (message.text.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
+                                }
                             }
 
                             if (message.text.isNotBlank() &&
                                 message.messageType != MessageType.POLL.name &&
                                 message.messageType != MessageType.LOCATION.name
                             ) {
+                                val bubbleContext = LocalContext.current
+                                val linkColor = when {
+                                    isMine -> Color(0xFFCCFBF1)
+                                    contentColor.luminance() > 0.5f -> Color(0xFF7DD3FC)
+                                    else -> PrimaryBlue
+                                }
+                                val linkedText = remember(message.text, linkColor) {
+                                    ChatLinkUtils.buildLinkedMessageText(
+                                        text = message.text,
+                                        linkColor = linkColor,
+                                        clickable = true,
+                                        onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bubbleContext, url) }
+                                    )
+                                }
                                 Text(
-                                    text = message.text,
+                                    text = linkedText,
                                     style = messageTextStyle,
                                     color = contentColor
                                 )
+                                val inviteLinks = remember(message.text) {
+                                    GroupInviteUtils.extractInviteLinksFromText(message.text)
+                                }
+                                inviteLinks.firstOrNull()?.let { (_, inviteCode) ->
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Surface(
+                                        onClick = { onOpenInviteLink(inviteCode) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isMine) Color.White.copy(alpha = 0.16f) else PrimaryBlue.copy(alpha = 0.11f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isMine) Color.White.copy(alpha = 0.28f) else PrimaryBlue.copy(alpha = 0.25f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Group,
+                                                contentDescription = null,
+                                                tint = if (isMine) Color.White else PrimaryBlue,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Grup Davet Bağlantısı",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = contentColor
+                                                )
+                                                Text(
+                                                    text = "Önizlemek ve katılmak için dokunun",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = contentColor.copy(alpha = 0.8f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -3035,7 +3878,7 @@ private fun AttachmentOption(
     }
 }
 
-private fun parseUserReactionEmojis(raw: String?): List<String> =
+internal fun parseUserReactionEmojis(raw: String?): List<String> =
     raw.orEmpty()
         .split(",")
         .map { it.trim() }
@@ -3439,4 +4282,378 @@ private fun StatusPreviewMessageCard(
         }
     }
 }
+
+@Composable
+private fun PostPreviewMessageCard(
+    message: ChatMessage,
+    isMine: Boolean,
+    contentColor: Color,
+    onOpenImage: (String) -> Unit,
+    onOpenAuthor: () -> Unit
+) {
+    val context = LocalContext.current
+    val authorLabel = message.sharedPostAuthorName.ifBlank {
+        message.sharedPostAuthorUsername.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Kullanıcı"
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = message.sharedPostAuthorUid.isNotBlank(), onClick = onOpenAuthor)
+                .padding(bottom = 6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Image,
+                contentDescription = null,
+                tint = if (isMine) Color.White.copy(alpha = 0.9f) else PrimaryBlue,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = "Paylaşılan gönderi • $authorLabel",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = contentColor.copy(alpha = 0.88f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Surface(
+            onClick = {
+                if (message.sharedPostImageUrl.isNotBlank()) {
+                    onOpenImage(message.sharedPostImageUrl)
+                } else {
+                    onOpenAuthor()
+                }
+            },
+            shape = RoundedCornerShape(14.dp),
+            color = if (isMine) Color.Black.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            border = BorderStroke(
+                1.dp,
+                if (isMine) Color.White.copy(alpha = 0.2f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                if (message.sharedPostImageUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(message.sharedPostImageUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "Paylaşılan gönderi görseli",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(144.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    if (message.sharedPostTitle.isNotBlank()) {
+                        Text(
+                            text = message.sharedPostTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = contentColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (message.sharedPostDescription.isNotBlank()) {
+                        Text(
+                            text = message.sharedPostDescription,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = contentColor.copy(alpha = 0.84f),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (message.sharedPostTitle.isBlank() && message.sharedPostDescription.isBlank()) {
+                        Text(
+                            text = "Profil gönderisi",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = contentColor.copy(alpha = 0.85f)
+                        )
+                    }
+                    if (message.sharedPostAuthorUid.isNotBlank()) {
+                        Text(
+                            text = "Profili görüntüle →",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isMine) Color.White.copy(alpha = 0.9f) else PrimaryBlue,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .clickable(onClick = onOpenAuthor)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ForwardMessageSheet(
+    messagesCount: Int,
+    currentChatId: String,
+    currentUserId: String,
+    allChats: List<ChatRoom>,
+    directoryProfiles: List<PublicProfile>,
+    onForwardToChat: (ChatRoom) -> Unit,
+    onForwardToUser: (PublicProfile) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val writableChats = remember(allChats, currentChatId, currentUserId) {
+        allChats.filter { room ->
+            room.id != currentChatId &&
+                currentUserId in room.memberUids &&
+                (room.chatType != ChatType.GROUP.name || !room.onlyAdminsCanMessage || currentUserId in room.adminUids)
+        }
+    }
+    val existingDirectPartnerUids = remember(allChats, currentUserId) {
+        allChats.filter { it.chatType == ChatType.DIRECT.name && currentUserId in it.memberUids }
+            .mapNotNull { room -> room.memberUids.firstOrNull { it != currentUserId } }
+            .toSet()
+    }
+    val selectableUsers = remember(directoryProfiles, currentUserId, existingDirectPartnerUids) {
+        directoryProfiles.filter { profile ->
+            profile.uid != currentUserId &&
+                !profile.accountFrozen &&
+                profile.uid !in existingDirectPartnerUids
+        }
+    }
+    val normalizedQuery = remember(searchQuery) { searchQuery.trim().lowercase() }
+    val filteredChats = remember(writableChats, normalizedQuery, currentUserId, directoryProfiles) {
+        if (normalizedQuery.isEmpty()) {
+            writableChats
+        } else {
+            writableChats.filter { room ->
+                val title = resolveChatTitle(room, currentUserId, directoryProfiles).lowercase()
+                title.contains(normalizedQuery)
+            }
+        }
+    }
+    val filteredUsers = remember(selectableUsers, normalizedQuery) {
+        if (normalizedQuery.isEmpty()) {
+            selectableUsers
+        } else {
+            selectableUsers.filter { user ->
+                user.displayName.lowercase().contains(normalizedQuery) ||
+                    user.username.lowercase().contains(normalizedQuery)
+            }
+        }
+    }
+    val listState = rememberLazyListState()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        properties = imeAwareModalSheetProperties()
+    ) {
+        ImeDismissOnBackEffect()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (messagesCount > 1) "$messagesCount Mesajı İlet" else "Mesajı İlet",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                TextButton(onClick = onDismiss) {
+                    Text("Kapat")
+                }
+            }
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Sohbet veya kişi ara...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("forward_sheet_search_field")
+            )
+            if (filteredChats.isEmpty() && filteredUsers.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(160.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Eşleşen sohbet veya kişi bulunamadı.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .lazyListScrollbar(listState),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (filteredChats.isNotEmpty()) {
+                        item(key = "header_chats") {
+                            Text(
+                                text = "Sohbetler",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+                        itemsIndexed(filteredChats, key = { _, room -> "fwd_chat_${room.id}" }) { _, targetRoom ->
+                            val isSelf = targetRoom.chatType == ChatType.DIRECT.name && targetRoom.memberUids == listOf(currentUserId)
+                            val partnerUid = if (isSelf) null else targetRoom.memberUids.firstOrNull { it != currentUserId }
+                            val partner = partnerUid?.let { id -> directoryProfiles.firstOrNull { it.uid == id } }
+                            val title = resolveChatTitle(targetRoom, currentUserId, directoryProfiles)
+                            val avatarUrl = when {
+                                targetRoom.chatType == ChatType.GROUP.name -> targetRoom.groupPhotoUrl
+                                isSelf -> targetRoom.groupPhotoUrl
+                                else -> partner?.photoUrl.orEmpty()
+                            }
+                            Surface(
+                                onClick = { onForwardToChat(targetRoom) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("forward_chat_item_${targetRoom.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    UserAvatar(
+                                        photoUrl = avatarUrl,
+                                        displayName = title,
+                                        size = 40.dp,
+                                        isOnline = partner?.onlineNow == true
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (partner != null) {
+                                                VerifiedAccountBadge(username = partner.username, iconSize = 14.dp)
+                                            }
+                                        }
+                                        Text(
+                                            text = when {
+                                                isSelf -> "Kendime mesaj"
+                                                targetRoom.chatType == ChatType.GROUP.name -> "Grup • ${targetRoom.memberUids.size} üye"
+                                                partner != null -> "@${partner.username}"
+                                                else -> "Sohbet"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = "İlet",
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (filteredUsers.isNotEmpty()) {
+                        item(key = "header_users") {
+                            Text(
+                                text = "Kullanıcılar",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                            )
+                        }
+                        itemsIndexed(filteredUsers, key = { _, user -> "fwd_user_${user.uid}" }) { _, user ->
+                            Surface(
+                                onClick = { onForwardToUser(user) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("forward_user_item_${user.uid}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    UserAvatar(
+                                        photoUrl = user.photoUrl,
+                                        displayName = user.displayName.ifBlank { user.username },
+                                        size = 40.dp,
+                                        isOnline = user.onlineNow
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = user.displayName.ifBlank { user.username },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            VerifiedAccountBadge(username = user.username, iconSize = 14.dp)
+                                        }
+                                        Text(
+                                            text = "@${user.username}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = "İlet",
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 

@@ -71,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.util.MediaUtils
+import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.imeAwareDialogProperties
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
 import kotlinx.coroutines.Dispatchers
@@ -160,8 +162,9 @@ fun ChatCameraCropDialog(
 
     Dialog(
         onDismissRequest = { if (!isSending) onCancel() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = imeAwareDialogProperties(usePlatformDefaultWidth = false)
     ) {
+        ImeDismissOnBackEffect()
         Surface(
             color = Color(0xFF0A0F1A),
             modifier = Modifier

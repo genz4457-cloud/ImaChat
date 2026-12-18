@@ -2,7 +2,6 @@ package com.example.features.settings
 
 import android.Manifest
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -76,6 +75,9 @@ import com.example.core.model.safeEnum
 import com.example.features.update.AppUpdateViewModel
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.components.ImaChatLogo
+import com.example.ui.components.ImeAwareBackHandler
+import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.imeAwareDialogProperties
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
@@ -97,7 +99,7 @@ fun SettingsDetailScreen(
     onOpenArchivedChats: () -> Unit,
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
+    ImeAwareBackHandler { onBack() }
     val strings = LocalAppStrings.current
     val isBusy by settingsViewModel.isBusy.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
@@ -150,6 +152,7 @@ fun SettingsDetailScreen(
                     settingsViewModel = settingsViewModel,
                     onOpenArchivedChats = onOpenArchivedChats
                 )
+                SettingsCategory.SAVED -> Unit
                 SettingsCategory.SECURITY -> SecuritySettingsContent(
                     account = account,
                     isBusy = isBusy,
@@ -193,7 +196,10 @@ private fun AccountSettingsContent(
     ActionRowCard("Şifre Değiştir", "Mevcut şifrenizi doğrulayarak yeni şifre belirleyin") {
         showPasswordDialog = true
     }
-    ActionRowCard("Hesabı Dondur", "Tekrar giriş yapana kadar profiliniz gizlenir") {
+    ActionRowCard(
+        "Hesabı Kapat",
+        "Kullanıcı adı, e-posta ve takip verileri silinir; 30 gün içinde açılabilir"
+    ) {
         showFreezeDialog = true
     }
 
@@ -210,9 +216,11 @@ private fun AccountSettingsContent(
         var newUsername by remember { mutableStateOf(account?.username ?: "") }
         AlertDialog(
             onDismissRequest = { showUsernameDialog = false },
+            properties = imeAwareDialogProperties(),
             title = { Text("Kullanıcı Adını Değiştir") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ImeDismissOnBackEffect()
                     OutlinedTextField(
                         value = newUsername,
                         onValueChange = { newUsername = it },
@@ -240,9 +248,11 @@ private fun AccountSettingsContent(
         var newEmail by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showEmailDialog = false },
+            properties = imeAwareDialogProperties(),
             title = { Text("E-posta Değiştir") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ImeDismissOnBackEffect()
                     OutlinedTextField(
                         value = newEmail,
                         onValueChange = { newEmail = it },
@@ -274,9 +284,11 @@ private fun AccountSettingsContent(
         var newPass by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showPasswordDialog = false },
+            properties = imeAwareDialogProperties(),
             title = { Text("Şifre Değiştir") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ImeDismissOnBackEffect()
                     OutlinedTextField(
                         value = currentPass,
                         onValueChange = { currentPass = it },
@@ -307,13 +319,22 @@ private fun AccountSettingsContent(
     if (showFreezeDialog) {
         AlertDialog(
             onDismissRequest = { showFreezeDialog = false },
-            title = { Text("Hesabı Dondur") },
-            text = { Text("Hesabınız dondurulacak ve oturumunuz kapatılacaktır. Tekrar giriş yaptığınızda hesabınız yeniden açılır.") },
+            title = { Text("Hesabı Kapat") },
+            text = {
+                Text(
+                    "Hesabınız kapatılacak ve oturumunuz sonlandırılacaktır. " +
+                        "Kullanıcı adınız, e-posta bilginiz, takip ettikleriniz ve takipçileriniz silinecektir. " +
+                        "30 gün içinde yeniden giriş yaparak hesabınızı aktif edebilirsiniz; 30 gün içinde aktif edilmezse hesabınız tamamen silinir."
+                )
+            },
             confirmButton = {
-                Button(onClick = {
-                    showFreezeDialog = false
-                    settingsViewModel.freezeAccount()
-                }) { Text("Dondur") }
+                Button(
+                    onClick = {
+                        showFreezeDialog = false
+                        settingsViewModel.freezeAccount()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Hesabı Kapat") }
             },
             dismissButton = { TextButton(onClick = { showFreezeDialog = false }) { Text(strings.cancel) } }
         )
@@ -323,9 +344,11 @@ private fun AccountSettingsContent(
         var pass by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
+            properties = imeAwareDialogProperties(),
             title = { Text("Hesabı Kalıcı Sil") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ImeDismissOnBackEffect()
                     Text("Bu işlem geri alınamaz. Devam etmek için şifrenizi girin.")
                     OutlinedTextField(
                         value = pass,
@@ -393,7 +416,6 @@ private fun PrivacySettingsContent(
     }
 
     SectionCard {
-        var showCloseFriendsNotice by remember { mutableStateOf(false) }
         Text("Varsayılan Durum Gizliliği", style = MaterialTheme.typography.titleSmall)
         Spacer(modifier = Modifier.height(8.dp))
         val current = safeEnum(settings.statusPrivacyDefault, StatusPrivacy.PUBLIC)
@@ -403,48 +425,24 @@ private fun PrivacySettingsContent(
         ) {
             StatusPrivacy.entries.forEach { opt ->
                 FilterChip(
-                    selected = current == opt && opt != StatusPrivacy.CLOSE_FRIENDS,
+                    selected = current == opt,
                     onClick = {
-                        if (opt == StatusPrivacy.CLOSE_FRIENDS) {
-                            showCloseFriendsNotice = true
-                        } else {
-                            showCloseFriendsNotice = false
-                            settingsViewModel.updateSetting("statusPrivacyDefault", opt.name)
-                        }
+                        settingsViewModel.updateSetting("statusPrivacyDefault", opt.name)
                     },
                     label = { Text(opt.label, style = MaterialTheme.typography.labelSmall) }
                 )
             }
         }
-        AnimatedVisibility(visible = showCloseFriendsNotice) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = PurpleAccent.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, PurpleAccent.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Schedule,
-                        contentDescription = null,
-                        tint = PurpleAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Yakın Arkadaşlar özelliği şu anda kullanılamıyor, çok yakında yayında!",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PurpleAccent
-                    )
-                }
-            }
-        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = when (current) {
+                StatusPrivacy.PUBLIC -> "Durumlarınızı herkese açık profilinizde herkes görebilir (gizli hesapta takipçiler)."
+                StatusPrivacy.FOLLOWERS -> "Durumlarınızı yalnızca takipçileriniz görebilir."
+                StatusPrivacy.CLOSE_FRIENDS -> "Durum paylaşırken kimlerin göreceğini tek tek seçebilirsiniz."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 
     SectionCard {
@@ -719,9 +717,11 @@ private fun HelpSupportContent(
         var details by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showFeedbackDialog = false },
+            properties = imeAwareDialogProperties(),
             title = { Text("Geri Bildirim / Sorun Bildir") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ImeDismissOnBackEffect()
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
@@ -796,31 +796,17 @@ private fun AboutContent(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
             )
         }
-        if (badge?.second == com.example.core.util.SpecialDayKind.ANNIVERSARY) {
+        if (badge?.second == com.example.core.util.SpecialDayKind.NEW_YEAR) {
             Spacer(modifier = Modifier.height(8.dp))
             Surface(
-                color = PurpleAccent.copy(alpha = 0.14f),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
                 shape = RoundedCornerShape(999.dp)
             ) {
                 Text(
-                    text = "🎂 Bugün İmaChat'in Kuruluş Yıl Dönümü!",
+                    text = "🎄 Mutlu Yıllar! Nice Güzel Mesajlaşmalara!",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = PurpleAccent,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-            }
-        } else if (badge?.second == com.example.core.util.SpecialDayKind.NEW_YEAR) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Surface(
-                color = PrimaryBlue.copy(alpha = 0.12f),
-                shape = RoundedCornerShape(999.dp)
-            ) {
-                Text(
-                    text = "🎆 Mutlu Yıllar! Nice Güzel Mesajlaşmalara!",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PrimaryBlue,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                 )
             }
