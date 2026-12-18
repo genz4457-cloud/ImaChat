@@ -3118,4 +3118,323 @@ test("Two-option group leave: Option 1 keeps read-only history without send/reac
   await assertFails(bobDb.collection("chats").doc("group_leave_modes").get());
 });
 
+test("Profile supports up to 3 photos in photoUrls with one main photoUrl and rejects > 3", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice_dev",
+      email: "alice@imachat.app",
+      displayName: "Alice",
+      photoUrl: "https://cdn.example.com/p1.jpg",
+      photoUrls: ["https://cdn.example.com/p1.jpg", "https://cdn.example.com/p2.jpg", "https://cdn.example.com/p3.jpg"],
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice_dev",
+      usernameLower: "alice_dev",
+      displayName: "Alice",
+      photoUrl: "https://cdn.example.com/p1.jpg",
+      photoUrls: ["https://cdn.example.com/p1.jpg", "https://cdn.example.com/p2.jpg", "https://cdn.example.com/p3.jpg"],
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Promoting second photo to main photo succeeds
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      photoUrl: "https://cdn.example.com/p2.jpg",
+      photoUrls: ["https://cdn.example.com/p2.jpg", "https://cdn.example.com/p1.jpg", "https://cdn.example.com/p3.jpg"],
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // More than 3 photos is rejected
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      photoUrls: [
+        "https://cdn.example.com/p1.jpg",
+        "https://cdn.example.com/p2.jpg",
+        "https://cdn.example.com/p3.jpg",
+        "https://cdn.example.com/p4.jpg",
+      ],
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Non-owner cannot change another user's profile photos
+  await assertFails(
+    bobDb.collection("public_profiles").doc(ALICE_UID).update({
+      photoUrl: "https://cdn.example.com/evil.jpg",
+      photoUrls: ["https://cdn.example.com/evil.jpg"],
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("POST_SHARE message supports up to 60-char sharedPostAuthorUsername and app_config/app_update rules enforce @imachat writes", async () => {
+  const IMACHAT_UID = "imachat_official_uid";
+  const now = pastDate(10_000);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice",
+      email: "alice@example.com",
+      createdAt: now,
+    });
+    await db.collection("users").doc(IMACHAT_UID).set({
+      uid: IMACHAT_UID,
+      username: "imachat",
+      email: "imachat@imachat.app",
+      createdAt: now,
+    });
+    await db.collection("public_profiles").doc(IMACHAT_UID).set({
+      uid: IMACHAT_UID,
+      username: "imachat",
+      usernameLower: "imachat",
+      displayName: "İmaChat Resmi",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("chats").doc("alice_bob_share").set({
+      id: "alice_bob_share",
+      chatType: "DIRECT",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      lastMessageText: "",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const imachatDb = testEnv.authenticatedContext(IMACHAT_UID, { email: "imachat@imachat.app" }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const longUsername = "very_long_username_over_thirty_five_chars_ok";
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("alice_bob_share").collection("messages").doc("msg_post_share_1").set({
+      chatId: "alice_bob_share",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "",
+      messageType: "POST_SHARE",
+      sharedPostId: "post_1",
+      sharedPostAuthorUid: ALICE_UID,
+      sharedPostAuthorName: "Alice",
+      sharedPostAuthorUsername: longUsername,
+      sharedPostTitle: "Paylaşılan Gönderi",
+      sharedPostDescription: "Açıklama",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // App update config writable only by @imachat, readable by signed-in users
+  await assertFails(
+    bobDb.collection("app_config").doc("app_update").set({
+      versionCode: 3,
+      versionName: "1.2",
+      updatedByUid: BOB_UID,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    imachatDb.collection("app_config").doc("app_update").set({
+      versionCode: 3,
+      versionName: "1.2",
+      downloadPageUrl: "https://github.com/imachat-org/imachat/releases/latest",
+      releaseNotes: "v1.2 güncellemesi",
+      forceUpdate: false,
+      updatedByUid: IMACHAT_UID,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("app_config").doc("app_update").get());
+  await assertFails(unauthDb.collection("app_config").doc("app_update").get());
+});
+
+test("POST_SHARE batch (message create + chat update) succeeds for DM, non-admin group member, and self chat without expression overflow", async () => {
+  const now = pastDate(10_000);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("chats").doc("dm_alice_bob_post").set({
+      chatType: "DIRECT",
+      createdBy: ALICE_UID,
+      groupName: "",
+      groupDescription: "",
+      groupPhotoUrl: "",
+      inviteCode: "",
+      onlyAdminsCanMessage: false,
+      memberUids: [ALICE_UID, BOB_UID],
+      leftMemberUids: [],
+      adminUids: [ALICE_UID, BOB_UID],
+      memberSummaries: {
+        [ALICE_UID]: { displayName: "Alice", username: "alice", photoUrl: "", onlineNow: true },
+        [BOB_UID]: { displayName: "Bob", username: "bob", photoUrl: "", onlineNow: true },
+      },
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: "",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("chats").doc("grp_post_share").set({
+      chatType: "GROUP",
+      createdBy: ALICE_UID,
+      groupName: "Test Grubu",
+      groupDescription: "",
+      groupPhotoUrl: "",
+      inviteCode: "",
+      onlyAdminsCanMessage: false,
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      leftMemberUids: [],
+      adminUids: [ALICE_UID],
+      memberSummaries: {
+        [ALICE_UID]: { displayName: "Alice", username: "alice", photoUrl: "", onlineNow: true },
+        [BOB_UID]: { displayName: "Bob", username: "bob", photoUrl: "", onlineNow: true },
+        [CHARLIE_UID]: { displayName: "Charlie", username: "charlie", photoUrl: "", onlineNow: true },
+      },
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0, [CHARLIE_UID]: 0 },
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: "",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // 1) Non-creator member sends POST_SHARE in DM chat (batch: create message + update chat)
+  const dmBatch = bobDb.batch();
+  dmBatch.set(
+    bobDb.collection("chats").doc("dm_alice_bob_post").collection("messages").doc("pm_1"),
+    {
+      chatId: "dm_alice_bob_post",
+      senderId: BOB_UID,
+      senderName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "",
+      messageType: "POST_SHARE",
+      sharedPostId: "post_abc",
+      sharedPostAuthorUid: ALICE_UID,
+      sharedPostAuthorName: "Alice",
+      sharedPostAuthorUsername: "alice",
+      sharedPostTitle: "Merhaba",
+      sharedPostDescription: "Deneme açıklaması",
+      sharedPostImageUrl: "https://cdn.example.com/photo.jpg",
+      reactions: {},
+      deliveredToUids: [BOB_UID],
+      deliveredAtBy: {},
+      readByUids: [BOB_UID],
+      readAtBy: {},
+      starredByUids: [],
+      deletedForUids: [],
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    }
+  );
+  dmBatch.update(bobDb.collection("chats").doc("dm_alice_bob_post"), {
+    lastMessageText: "🖼️ Merhaba",
+    perUserLastMessageText: {},
+    lastMessageType: "POST_SHARE",
+    lastMessageSenderId: BOB_UID,
+    lastMessageAt: now,
+    unreadCounts: { [ALICE_UID]: 1, [BOB_UID]: 0 },
+    hiddenByUids: [],
+    typingUids: [],
+    updatedAt: now,
+  });
+  await assertSucceeds(dmBatch.commit());
+
+  // 2) Non-admin group member sends POST_SHARE in GROUP chat (batch: create message + update chat)
+  const grpBatch = bobDb.batch();
+  grpBatch.set(
+    bobDb.collection("chats").doc("grp_post_share").collection("messages").doc("pm_2"),
+    {
+      chatId: "grp_post_share",
+      senderId: BOB_UID,
+      senderName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      text: "Bakın!",
+      messageType: "POST_SHARE",
+      sharedPostId: "post_abc",
+      sharedPostAuthorUid: ALICE_UID,
+      sharedPostAuthorName: "Alice",
+      sharedPostAuthorUsername: "alice_very_long_username_over_thirty_characters_ok",
+      sharedPostTitle: "Grup Paylaşımı",
+      reactions: {},
+      deliveredToUids: [BOB_UID],
+      deliveredAtBy: {},
+      readByUids: [BOB_UID],
+      readAtBy: {},
+      starredByUids: [],
+      deletedForUids: [],
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    }
+  );
+  grpBatch.update(bobDb.collection("chats").doc("grp_post_share"), {
+    lastMessageText: "🖼️ Bakın!",
+    perUserLastMessageText: {},
+    lastMessageType: "POST_SHARE",
+    lastMessageSenderId: BOB_UID,
+    lastMessageAt: now,
+    unreadCounts: { [ALICE_UID]: 1, [BOB_UID]: 0, [CHARLIE_UID]: 1 },
+    hiddenByUids: [],
+    typingUids: [],
+    updatedAt: now,
+  });
+  await assertSucceeds(grpBatch.commit());
+});
+
 
