@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
@@ -967,6 +968,8 @@ private data class StickerBadgeTemplate(
 @Composable
 internal fun StatusStickerTemplateSheet(
     onSelectSticker: (StatusOverlayItem) -> Unit,
+    onOpenQuestionBox: () -> Unit = {},
+    hasQuestionBox: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val nowTime = remember {
@@ -985,7 +988,6 @@ internal fun StatusStickerTemplateSheet(
             StickerBadgeTemplate("Kahve", "☕ Kahve Molası", "#142D4E", "#FFFFFF"),
             StickerBadgeTemplate("Müzik", "🎧 Şu An Dinliyorum", "#FFFFFF", "#EC4899"),
             StickerBadgeTemplate("Odak", "🚀 Çalışma Modu", "#FFFFFF", "#10B981"),
-            StickerBadgeTemplate("Sor", "💬 Bana Soru Sor", "#FFFFFF", "#2878F0"),
             StickerBadgeTemplate("Günün Notu", "📝 Günün Notu", "#FFFFFF", "#000000")
         )
     }
@@ -1023,6 +1025,52 @@ internal fun StatusStickerTemplateSheet(
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "Kapat")
+                }
+            }
+
+            Surface(
+                onClick = {
+                    onDismiss()
+                    onOpenQuestionBox()
+                },
+                shape = RoundedCornerShape(16.dp),
+                color = PrimaryBlue.copy(alpha = 0.14f),
+                border = BorderStroke(1.2.dp, PrimaryBlue.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sticker_add_question_box_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PrimaryBlue),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Quiz,
+                            contentDescription = "Soru Sor",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (hasQuestionBox) "Soru Sor Kutusunu Düzenle" else "Soru Sor (Etkileşimli)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Özel başlık ver; izleyiciler tıklayıp sana mesaj yazsın",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 

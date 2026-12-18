@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
@@ -115,6 +116,7 @@ import com.example.core.model.MusicDisplayStyle
 import com.example.core.model.PublicProfile
 import com.example.core.model.StatusComment
 import com.example.core.model.StatusLike
+import com.example.core.model.StatusQuestionResponse
 import com.example.core.model.StatusStory
 import com.example.core.model.StatusType
 import com.example.core.model.StatusView
@@ -152,6 +154,8 @@ fun StatusViewerDialog(
     onShareToChat: (ChatRoom, StatusStory, String, (Boolean) -> Unit) -> Unit,
     onShareToUser: (PublicProfile, StatusStory, String, (Boolean) -> Unit) -> Unit,
     onReplyToChat: (StatusStory, PublicProfile, String) -> Unit,
+    onShareQuestionResponseToStatus: (StatusQuestionResponse) -> Unit = {},
+    onReplyQuestionInChat: (StatusQuestionResponse, replyText: String) -> Unit = { _, _ -> },
     onOpenAuthorProfile: (authorUid: String, currentGroupAuthorUid: String, currentStoryIndex: Int) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit
 ) {
@@ -180,15 +184,28 @@ fun StatusViewerDialog(
     }
     if (activeGroup == null || story == null) return
 
-    val views by statusViewModel.observeViews(story.id, story.authorUid).collectAsStateWithLifecycle(emptyList())
-    val likes by statusViewModel.observeLikes(story.id, story.visibilityPublic, story.authorUid)
-        .collectAsStateWithLifecycle(emptyList())
-    val comments by statusViewModel.observeComments(story.id, story.visibilityPublic, story.authorUid)
-        .collectAsStateWithLifecycle(emptyList())
+    val viewsFlow = remember(story.id, story.authorUid, statusViewModel) {
+        statusViewModel.observeViews(story.id, story.authorUid)
+    }
+    val likesFlow = remember(story.id, story.visibilityPublic, story.authorUid, statusViewModel) {
+        statusViewModel.observeLikes(story.id, story.visibilityPublic, story.authorUid)
+    }
+    val commentsFlow = remember(story.id, story.visibilityPublic, story.authorUid, statusViewModel) {
+        statusViewModel.observeComments(story.id, story.visibilityPublic, story.authorUid)
+    }
+    val questionResponsesFlow = remember(story.id, story.authorUid, statusViewModel) {
+        statusViewModel.observeQuestionResponses(story.id, story.authorUid)
+    }
+    val views by viewsFlow.collectAsStateWithLifecycle(emptyList())
+    val likes by likesFlow.collectAsStateWithLifecycle(emptyList())
+    val comments by commentsFlow.collectAsStateWithLifecycle(emptyList())
+    val questionResponses by questionResponsesFlow.collectAsStateWithLifecycle(emptyList())
 
     var audienceSheetTab by remember { mutableStateOf<Int?>(null) } // 0 = Viewers, 1 = Likes
     var showCommentsSheet by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
+    var showQuestionSubmitSheet by remember { mutableStateOf(false) }
+    var showQuestionResponsesSheet by remember { mutableStateOf(false) }
 
     var inlineCommentText by remember(story.id) { mutableStateOf("") }
     var isInlineCommentFocused by remember { mutableStateOf(false) }
@@ -203,11 +220,14 @@ fun StatusViewerDialog(
 
     val isViewerPaused = isHoldPaused || isManualPaused ||
         isInlineCommentFocused || inlineCommentText.isNotEmpty() ||
-        audienceSheetTab != null || showCommentsSheet || showShareSheet
+        audienceSheetTab != null || showCommentsSheet || showShareSheet ||
+        showQuestionSubmitSheet || showQuestionResponsesSheet
 
     val hasMusic = story.musicVideoId.isNotBlank() || story.musicAudioUrl.isNotBlank()
     val hasVideo = story.statusType == StatusType.VIDEO.name && story.mediaUrl.isNotBlank()
     val hasPoll = story.pollQuestion.isNotBlank() && story.pollOptions.size >= 2
+    val hasQuestionBox = story.questionBoxPrompt.isNotBlank()
+    val hasQuestionReply = story.questionReplyText.isNotBlank()
 
     val effectiveDurationSec = maxOf(
         MIN_STATUS_VIEW_DURATION_SEC,
@@ -366,6 +386,30 @@ fun StatusViewerDialog(
                         }
                     }
 
+                    // Re-shared Question Response Card
+                    if (hasQuestionReply) {
+                        val qrS = story.questionReplyScale.toFloat().coerceIn(0.6f, 1.45f)
+                        val qrX = story.questionReplyOffsetX.toFloat().coerceIn(-0.42f, 0.42f)
+                        val qrY = story.questionReplyOffsetY.toFloat().coerceIn(-0.42f, 0.42f)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 24.dp)
+                                .graphicsLayer(
+                                    scaleX = qrS,
+                                    scaleY = qrS,
+                                    translationX = qrX * canvasWidthPx,
+                                    translationY = qrY * canvasHeightPx
+                                )
+                        ) {
+                            StatusQuestionReplyCard(
+                                prompt = story.questionReplyPrompt,
+                                responseText = story.questionReplyText,
+                                authorName = story.questionReplyAuthorName
+                            )
+                        }
+                    }
+
                     // Customizable Positioned & Sized Music Overlay
                     val musicDisplayStyle = safeEnum(story.musicDisplayStyle, MusicDisplayStyle.COMPACT_CHIP)
                     if (hasMusic && musicDisplayStyle != MusicDisplayStyle.HIDDEN) {
@@ -464,6 +508,38 @@ fun StatusViewerDialog(
                     }
                     .testTag("status_viewer_hold_pause_area")
             )
+
+            // Interactive "Soru Sor" Sticker placed ABOVE the gesture overlay so taps open submit/responses sheets reliably
+            if (hasQuestionBox) {
+                val qbS = story.questionBoxScale.toFloat().coerceIn(0.6f, 1.45f)
+                val qbX = story.questionBoxOffsetX.toFloat().coerceIn(-0.42f, 0.42f)
+                val qbY = story.questionBoxOffsetY.toFloat().coerceIn(-0.42f, 0.42f)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp)
+                        .graphicsLayer(
+                            scaleX = qbS,
+                            scaleY = qbS,
+                            translationX = qbX * canvasWidthPx,
+                            translationY = qbY * canvasHeightPx
+                        )
+                ) {
+                    StatusQuestionBoxCard(
+                        prompt = story.questionBoxPrompt,
+                        isOwner = story.authorUid == currentUid,
+                        responsesCount = questionResponses.size,
+                        interactive = currentUid.isNotBlank(),
+                        onClick = {
+                            if (story.authorUid == currentUid) {
+                                showQuestionResponsesSheet = true
+                            } else {
+                                showQuestionSubmitSheet = true
+                            }
+                        }
+                    )
+                }
+            }
 
             // Hidden audio-only music engine
             if (hasMusic) {
@@ -661,6 +737,23 @@ fun StatusViewerDialog(
                                 Text("${maxOf(story.likesCount.toInt(), likes.size)} beğeni", color = Color.White, style = MaterialTheme.typography.labelLarge)
                             }
                         }
+                        if (hasQuestionBox) {
+                            Surface(
+                                onClick = { showQuestionResponsesSheet = true },
+                                color = PrimaryBlue.copy(alpha = 0.72f),
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.testTag("status_question_responses_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.QuestionAnswer, contentDescription = "Soru Yanıtları", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("${questionResponses.size} yanıt", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -839,6 +932,42 @@ fun StatusViewerDialog(
             views = views,
             likes = likes,
             onDismiss = { audienceSheetTab = null }
+        )
+    }
+
+    if (showQuestionSubmitSheet) {
+        StatusQuestionSubmitSheet(
+            prompt = story.questionBoxPrompt,
+            authorDisplayName = story.authorDisplayName.ifBlank { "@${story.authorUsername}" },
+            mySentResponses = questionResponses.filter { it.senderUid == currentUid },
+            onSubmit = { text, onDone ->
+                val me = myProfile
+                if (me != null) {
+                    statusViewModel.submitQuestionResponse(story, me, text, onDone)
+                } else {
+                    onDone(false)
+                }
+            },
+            onDismiss = { showQuestionSubmitSheet = false }
+        )
+    }
+
+    if (showQuestionResponsesSheet) {
+        StatusQuestionResponsesSheet(
+            prompt = story.questionBoxPrompt,
+            responses = questionResponses,
+            onShareInStatus = { response ->
+                showQuestionResponsesSheet = false
+                onShareQuestionResponseToStatus(response)
+            },
+            onReplyInChat = { response, replyText ->
+                showQuestionResponsesSheet = false
+                onReplyQuestionInChat(response, replyText)
+            },
+            onDeleteResponse = { response ->
+                statusViewModel.deleteQuestionResponse(story.id, response.id)
+            },
+            onDismiss = { showQuestionResponsesSheet = false }
         )
     }
 
@@ -1292,6 +1421,8 @@ internal fun StatusNonPlayingCommentPreviewCard(story: StatusStory) {
         story.overlays.filter { it.kind != "GIF" }.joinToString(" ") { it.text }.trim()
     }.ifBlank {
         when {
+            story.questionReplyText.isNotBlank() -> "Yanıt: ${story.questionReplyText}"
+            story.questionBoxPrompt.isNotBlank() -> "Soru: ${story.questionBoxPrompt}"
             story.pollQuestion.isNotBlank() -> "Anket: ${story.pollQuestion}"
             isGifBg || hasGifOverlay -> "GIF durumu"
             story.statusType == StatusType.VIDEO.name -> "Video durumu"

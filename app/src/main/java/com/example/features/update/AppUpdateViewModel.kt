@@ -68,6 +68,75 @@ class AppUpdateViewModel(
     private var snoozedVersionCode: Int? = null
     private var notifiedVersionCode: Int? = null
     private var downloadJob: Job? = null
+    private var realtimeUpdateJob: Job? = null
+    private var observedUid: String? = null
+    private var firestoreUpdateActive = false
+
+    fun startRealtimeUpdateObserver(context: Context, uid: String) {
+        if (uid.isBlank()) return
+        if (observedUid == uid && realtimeUpdateJob?.isActive == true) return
+        realtimeUpdateJob?.cancel()
+        observedUid = uid
+        val appContext = context.applicationContext
+        realtimeUpdateJob = viewModelScope.launch {
+            repository.observeFirestoreUpdate().collect { remote ->
+                if (remote != null &&
+                    AppUpdateManifestParser.isActionableUpdate(remote, BuildConfig.VERSION_CODE)
+                ) {
+                    firestoreUpdateActive = true
+                    applyAvailableUpdate(
+                        update = remote,
+                        context = appContext,
+                        manual = false
+                    )
+                } else if (firestoreUpdateActive &&
+                    _uiState.value !is AppUpdateUiState.Downloading &&
+                    _uiState.value !is AppUpdateUiState.PermissionRequired &&
+                    _uiState.value !is AppUpdateUiState.ReadyToInstall
+                ) {
+                    firestoreUpdateActive = false
+                    _availableUpdate.value = null
+                    if (_uiState.value is AppUpdateUiState.UpdateAvailable) {
+                        _uiState.value = AppUpdateUiState.Idle
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopRealtimeUpdateObserver() {
+        realtimeUpdateJob?.cancel()
+        realtimeUpdateJob = null
+        observedUid = null
+        firestoreUpdateActive = false
+    }
+
+    private fun applyAvailableUpdate(
+        update: AppUpdateInfo,
+        context: Context?,
+        manual: Boolean
+    ) {
+        _availableUpdate.value = update
+        if (context != null && notifiedVersionCode != update.versionCode) {
+            notifiedVersionCode = update.versionCode
+            ImaChatNotificationHelper.showAppUpdateNotification(
+                context = context.applicationContext,
+                versionName = update.versionName,
+                releaseNotes = update.releaseNotes
+            )
+        }
+        val currentState = _uiState.value
+        val isBusyInstalling = currentState is AppUpdateUiState.Downloading ||
+            currentState is AppUpdateUiState.PermissionRequired ||
+            currentState is AppUpdateUiState.ReadyToInstall
+        if (!isBusyInstalling && (manual || update.forceUpdate || snoozedVersionCode != update.versionCode)) {
+            _uiState.value = AppUpdateUiState.UpdateAvailable(
+                update = update,
+                currentVersionName = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE
+            )
+        }
+    }
 
     fun checkForUpdatesAfterAuth(context: Context? = null) {
         if (hasAutoCheckedAfterAuth) return
@@ -115,23 +184,11 @@ class AppUpdateViewModel(
                     }
 
                     is AppUpdateCheckResult.UpdateAvailable -> {
-                        val update = checkResult.update
-                        _availableUpdate.value = update
-                        if (context != null && notifiedVersionCode != update.versionCode) {
-                            notifiedVersionCode = update.versionCode
-                            ImaChatNotificationHelper.showAppUpdateNotification(
-                                context = context.applicationContext,
-                                versionName = update.versionName,
-                                releaseNotes = update.releaseNotes
-                            )
-                        }
-                        if (manual || update.forceUpdate || snoozedVersionCode != update.versionCode) {
-                            _uiState.value = AppUpdateUiState.UpdateAvailable(
-                                update = update,
-                                currentVersionName = BuildConfig.VERSION_NAME,
-                                currentVersionCode = BuildConfig.VERSION_CODE
-                            )
-                        }
+                        applyAvailableUpdate(
+                            update = checkResult.update,
+                            context = context,
+                            manual = manual
+                        )
                     }
                 }
             }.onFailure { err ->

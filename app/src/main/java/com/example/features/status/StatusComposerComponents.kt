@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Style
@@ -132,7 +133,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class StatusComposerLaunchAction {
-    NONE, TEXT, PHOTO, GIF, EMOJI, MUSIC, POLL
+    NONE, TEXT, PHOTO, GIF, EMOJI, MUSIC, POLL, QUESTION
 }
 
 private enum class StudioDockTab {
@@ -147,6 +148,7 @@ fun VerticalStatusComposerScreen(
     isPublishing: Boolean = false,
     followerUids: List<String> = emptyList(),
     candidateProfiles: List<PublicProfile> = emptyList(),
+    initialQuestionReply: com.example.core.model.StatusQuestionResponse? = null,
     onBack: () -> Unit,
     onPublishText: (
         text: String,
@@ -168,7 +170,8 @@ fun VerticalStatusComposerScreen(
         pollOffsetX: Float,
         pollOffsetY: Float,
         pollScale: Float,
-        allowShare: Boolean
+        allowShare: Boolean,
+        questionDraft: StatusQuestionDraft
     ) -> Unit,
     onPublishMedia: (
         type: StatusType,
@@ -193,7 +196,8 @@ fun VerticalStatusComposerScreen(
         pollOffsetX: Float,
         pollOffsetY: Float,
         pollScale: Float,
-        allowShare: Boolean
+        allowShare: Boolean,
+        questionDraft: StatusQuestionDraft
     ) -> Unit
 ) {
     ImeAwareBackHandler { onBack() }
@@ -236,6 +240,33 @@ fun VerticalStatusComposerScreen(
     var isPollSelected by remember { mutableStateOf(false) }
     var showPollEditorSheet by remember { mutableStateOf(false) }
 
+    // Question Box Sticker State ("Soru Sor")
+    var questionBoxPrompt by remember { mutableStateOf("") }
+    var questionBoxOffsetX by remember { mutableFloatStateOf(0f) }
+    var questionBoxOffsetY by remember { mutableFloatStateOf(0.16f) }
+    var questionBoxScale by remember { mutableFloatStateOf(1f) }
+    var isQuestionBoxSelected by remember { mutableStateOf(false) }
+    var showQuestionBoxEditorSheet by remember { mutableStateOf(false) }
+
+    // Re-shared Question Response Card State
+    var questionReplyPrompt by remember(initialQuestionReply?.id) {
+        mutableStateOf(initialQuestionReply?.prompt?.ifBlank { "Soru Sor" }.orEmpty())
+    }
+    var questionReplyText by remember(initialQuestionReply?.id) {
+        mutableStateOf(initialQuestionReply?.text.orEmpty())
+    }
+    var questionReplyAuthorName by remember(initialQuestionReply?.id) {
+        mutableStateOf(
+            initialQuestionReply?.let {
+                it.senderDisplayName.ifBlank { "@${it.senderUsername}" }
+            }.orEmpty()
+        )
+    }
+    var questionReplyOffsetX by remember { mutableFloatStateOf(0f) }
+    var questionReplyOffsetY by remember { mutableFloatStateOf(-0.06f) }
+    var questionReplyScale by remember { mutableFloatStateOf(1f) }
+    var isQuestionReplySelected by remember { mutableStateOf(false) }
+
     // Templates, Layers & Settings Sheets + Organized Studio Dock Tab
     var showTemplateSheet by remember { mutableStateOf(false) }
     var showLayersSheet by remember { mutableStateOf(false) }
@@ -260,8 +291,10 @@ fun VerticalStatusComposerScreen(
 
     val maxDurationSec = if (selectedType == StatusType.VIDEO) 60 else 30
     val hasPoll = pollQuestion.isNotBlank() && pollOptions.count { it.isNotBlank() } >= 2
-    val hasCanvasAdjustments = overlays.isNotEmpty() || hasPoll || selectedMusic != null ||
-        mediaScale != 1f || mediaOffsetX != 0f || mediaOffsetY != 0f
+    val hasQuestionBox = questionBoxPrompt.isNotBlank()
+    val hasQuestionReply = questionReplyText.isNotBlank()
+    val hasCanvasAdjustments = overlays.isNotEmpty() || hasPoll || hasQuestionBox || hasQuestionReply ||
+        selectedMusic != null || mediaScale != 1f || mediaOffsetX != 0f || mediaOffsetY != 0f
 
     val resetAllTransforms: () -> Unit = {
         mediaScale = 1f
@@ -270,6 +303,12 @@ fun VerticalStatusComposerScreen(
         pollOffsetX = 0f
         pollOffsetY = if (overlays.isEmpty()) 0f else 0.14f
         pollScale = 1f
+        questionBoxOffsetX = 0f
+        questionBoxOffsetY = 0.16f
+        questionBoxScale = 1f
+        questionReplyOffsetX = 0f
+        questionReplyOffsetY = -0.06f
+        questionReplyScale = 1f
         selectedMusic = selectedMusic?.copy(offsetX = 0.0, offsetY = -0.30, scale = 0.85)
         val resetItems = overlays.mapIndexed { idx, item ->
             val staggerY = ((idx % 4) - 1.5) * 0.08
@@ -314,6 +353,7 @@ fun VerticalStatusComposerScreen(
             StatusComposerLaunchAction.EMOJI -> showEmojiPickerSheet = true
             StatusComposerLaunchAction.MUSIC -> showMusicPickerSheet = true
             StatusComposerLaunchAction.POLL -> showPollEditorSheet = true
+            StatusComposerLaunchAction.QUESTION -> showQuestionBoxEditorSheet = true
             StatusComposerLaunchAction.NONE -> Unit
         }
     }
@@ -358,7 +398,7 @@ fun VerticalStatusComposerScreen(
 
     val bgColor = parseColorSafe(bgColorHex, PrimaryBlue)
     val canPublish = if (selectedType == StatusType.TEXT) {
-        overlays.isNotEmpty() || hasPoll || selectedMusic != null
+        overlays.isNotEmpty() || hasPoll || hasQuestionBox || hasQuestionReply || selectedMusic != null
     } else {
         !selectedMediaUrl.isNullOrBlank()
     }
@@ -366,7 +406,8 @@ fun VerticalStatusComposerScreen(
     val textCount = overlays.count { it.kind == "TEXT" }
     val emojiCount = overlays.count { it.kind == "EMOJI" }
     val gifOverlayCount = overlays.count { it.kind == "GIF" }
-    val totalLayerCount = overlays.size + (if (hasPoll) 1 else 0) + (if (selectedMusic != null) 1 else 0)
+    val totalLayerCount = overlays.size + (if (hasPoll) 1 else 0) + (if (hasQuestionBox) 1 else 0) +
+        (if (hasQuestionReply) 1 else 0) + (if (selectedMusic != null) 1 else 0)
 
     Surface(
         color = Color(0xFF0A0F1A),
@@ -517,6 +558,8 @@ fun VerticalStatusComposerScreen(
                                 ?: overlays.joinToString(" ") { it.text }.trim().take(200)
                                     .ifBlank {
                                         when {
+                                            hasQuestionReply -> "💬 $questionReplyText".take(200)
+                                            hasQuestionBox -> "❓ $questionBoxPrompt"
                                             hasPoll -> "📊 $pollQuestion"
                                             selectedMusic != null -> "🎵 ${selectedMusic?.title.orEmpty()}"
                                             else -> ""
@@ -524,6 +567,18 @@ fun VerticalStatusComposerScreen(
                                     }
                             val snapshotOverlays = overlays.toList()
                             val cleanPollOpts = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }.take(4)
+                            val questionDraft = StatusQuestionDraft(
+                                boxPrompt = if (hasQuestionBox) questionBoxPrompt.trim() else "",
+                                boxOffsetX = questionBoxOffsetX,
+                                boxOffsetY = questionBoxOffsetY,
+                                boxScale = questionBoxScale,
+                                replyPrompt = if (hasQuestionReply) questionReplyPrompt.trim() else "",
+                                replyText = if (hasQuestionReply) questionReplyText.trim() else "",
+                                replyAuthorName = if (hasQuestionReply) questionReplyAuthorName.trim() else "",
+                                replyOffsetX = questionReplyOffsetX,
+                                replyOffsetY = questionReplyOffsetY,
+                                replyScale = questionReplyScale
+                            )
 
                             if (selectedType == StatusType.TEXT) {
                                 onPublishText(
@@ -546,7 +601,8 @@ fun VerticalStatusComposerScreen(
                                     pollOffsetX,
                                     pollOffsetY,
                                     pollScale,
-                                    allowShare
+                                    allowShare,
+                                    questionDraft
                                 )
                             } else if (!selectedMediaUrl.isNullOrBlank()) {
                                 onPublishMedia(
@@ -572,7 +628,8 @@ fun VerticalStatusComposerScreen(
                                     pollOffsetX,
                                     pollOffsetY,
                                     pollScale,
-                                    allowShare
+                                    allowShare,
+                                    questionDraft
                                 )
                             }
                         },
@@ -934,6 +991,126 @@ fun VerticalStatusComposerScreen(
                             }
                         }
 
+                        // Draggable & Scalable "Soru Sor" Question Box Sticker
+                        if (hasQuestionBox) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(horizontal = 24.dp)
+                                    .graphicsLayer(
+                                        scaleX = questionBoxScale,
+                                        scaleY = questionBoxScale,
+                                        translationX = questionBoxOffsetX * canvasSize.width,
+                                        translationY = questionBoxOffsetY * canvasSize.height
+                                    )
+                                    .pointerInput(hasQuestionBox) {
+                                        detectTapGestures(
+                                            onTap = {
+                                                isQuestionBoxSelected = true
+                                                isQuestionReplySelected = false
+                                                isPollSelected = false
+                                                selectedOverlayId = null
+                                                isMusicSelected = false
+                                            },
+                                            onDoubleTap = {
+                                                isQuestionBoxSelected = true
+                                                isQuestionReplySelected = false
+                                                isPollSelected = false
+                                                selectedOverlayId = null
+                                                isMusicSelected = false
+                                                showQuestionBoxEditorSheet = true
+                                            }
+                                        )
+                                    }
+                                    .pointerInput(hasQuestionBox, canvasSize) {
+                                        detectTransformGestures { _, pan, zoom, _ ->
+                                            questionBoxScale = (questionBoxScale * zoom).coerceIn(0.6f, 1.45f)
+                                            val w = canvasSize.width.coerceAtLeast(1).toFloat()
+                                            val h = canvasSize.height.coerceAtLeast(1).toFloat()
+                                            questionBoxOffsetX = (questionBoxOffsetX + pan.x / w).coerceIn(-0.42f, 0.42f)
+                                            questionBoxOffsetY = (questionBoxOffsetY + pan.y / h).coerceIn(-0.42f, 0.42f)
+                                            showVerticalGuide = kotlin.math.abs(questionBoxOffsetX) < 0.025f
+                                            showHorizontalGuide = kotlin.math.abs(questionBoxOffsetY) < 0.025f
+                                            isQuestionBoxSelected = true
+                                            isQuestionReplySelected = false
+                                            isPollSelected = false
+                                            selectedOverlayId = null
+                                            isMusicSelected = false
+                                        }
+                                    }
+                                    .then(
+                                        if (isQuestionBoxSelected) {
+                                            Modifier.border(1.5.dp, Color.White, RoundedCornerShape(22.dp))
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
+                                StatusQuestionBoxCard(
+                                    prompt = questionBoxPrompt,
+                                    isOwner = false,
+                                    responsesCount = 0,
+                                    interactive = false,
+                                    onClick = {}
+                                )
+                            }
+                        }
+
+                        // Draggable & Scalable Re-shared Question Response Card
+                        if (hasQuestionReply) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(horizontal = 24.dp)
+                                    .graphicsLayer(
+                                        scaleX = questionReplyScale,
+                                        scaleY = questionReplyScale,
+                                        translationX = questionReplyOffsetX * canvasSize.width,
+                                        translationY = questionReplyOffsetY * canvasSize.height
+                                    )
+                                    .pointerInput(hasQuestionReply) {
+                                        detectTapGestures(
+                                            onTap = {
+                                                isQuestionReplySelected = true
+                                                isQuestionBoxSelected = false
+                                                isPollSelected = false
+                                                selectedOverlayId = null
+                                                isMusicSelected = false
+                                            }
+                                        )
+                                    }
+                                    .pointerInput(hasQuestionReply, canvasSize) {
+                                        detectTransformGestures { _, pan, zoom, _ ->
+                                            questionReplyScale = (questionReplyScale * zoom).coerceIn(0.6f, 1.45f)
+                                            val w = canvasSize.width.coerceAtLeast(1).toFloat()
+                                            val h = canvasSize.height.coerceAtLeast(1).toFloat()
+                                            questionReplyOffsetX = (questionReplyOffsetX + pan.x / w).coerceIn(-0.42f, 0.42f)
+                                            questionReplyOffsetY = (questionReplyOffsetY + pan.y / h).coerceIn(-0.42f, 0.42f)
+                                            showVerticalGuide = kotlin.math.abs(questionReplyOffsetX) < 0.025f
+                                            showHorizontalGuide = kotlin.math.abs(questionReplyOffsetY) < 0.025f
+                                            isQuestionReplySelected = true
+                                            isQuestionBoxSelected = false
+                                            isPollSelected = false
+                                            selectedOverlayId = null
+                                            isMusicSelected = false
+                                        }
+                                    }
+                                    .then(
+                                        if (isQuestionReplySelected) {
+                                            Modifier.border(1.5.dp, Color.White, RoundedCornerShape(22.dp))
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
+                                StatusQuestionReplyCard(
+                                    prompt = questionReplyPrompt,
+                                    responseText = questionReplyText,
+                                    authorName = questionReplyAuthorName
+                                )
+                            }
+                        }
+
                         // Subtle Snap-to-Center Alignment Guides while dragging
                         if (showVerticalGuide) {
                             Box(
@@ -1126,7 +1303,7 @@ fun VerticalStatusComposerScreen(
                         // Contextual Selection Floating Pill (Scale - / +, Style, Edit, Delete)
                         val activeOverlay = overlays.firstOrNull { it.id == selectedOverlayId }
                         val activeMusic = selectedMusic?.takeIf { isMusicSelected }
-                        if (activeOverlay != null || isPollSelected || activeMusic != null) {
+                        if (activeOverlay != null || isPollSelected || isQuestionBoxSelected || isQuestionReplySelected || activeMusic != null) {
                             Surface(
                                 color = Color.Black.copy(alpha = 0.84f),
                                 shape = RoundedCornerShape(22.dp),
@@ -1154,6 +1331,12 @@ fun VerticalStatusComposerScreen(
                                                 }
                                                 isPollSelected -> {
                                                     pollScale = (pollScale - 0.1f).coerceIn(0.6f, 1.5f)
+                                                }
+                                                isQuestionBoxSelected -> {
+                                                    questionBoxScale = (questionBoxScale - 0.1f).coerceIn(0.6f, 1.45f)
+                                                }
+                                                isQuestionReplySelected -> {
+                                                    questionReplyScale = (questionReplyScale - 0.1f).coerceIn(0.6f, 1.45f)
                                                 }
                                                 activeMusic != null -> {
                                                     selectedMusic = activeMusic.copy(
@@ -1189,6 +1372,12 @@ fun VerticalStatusComposerScreen(
                                                 isPollSelected -> {
                                                     pollScale = (pollScale + 0.1f).coerceIn(0.6f, 1.5f)
                                                 }
+                                                isQuestionBoxSelected -> {
+                                                    questionBoxScale = (questionBoxScale + 0.1f).coerceIn(0.6f, 1.45f)
+                                                }
+                                                isQuestionReplySelected -> {
+                                                    questionReplyScale = (questionReplyScale + 0.1f).coerceIn(0.6f, 1.45f)
+                                                }
                                                 activeMusic != null -> {
                                                     selectedMusic = activeMusic.copy(
                                                         scale = (activeMusic.scale + 0.10).coerceIn(0.55, 1.45)
@@ -1214,6 +1403,12 @@ fun VerticalStatusComposerScreen(
                                         }
                                     } else if (isPollSelected) {
                                         TextButton(onClick = { showPollEditorSheet = true }) {
+                                            Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Düzenle", color = Color.White)
+                                        }
+                                    } else if (isQuestionBoxSelected) {
+                                        TextButton(onClick = { showQuestionBoxEditorSheet = true }) {
                                             Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text("Düzenle", color = Color.White)
@@ -1275,6 +1470,14 @@ fun VerticalStatusComposerScreen(
                                                     pollOffsetX = 0f
                                                     pollOffsetY = 0f
                                                 }
+                                                isQuestionBoxSelected -> {
+                                                    questionBoxOffsetX = 0f
+                                                    questionBoxOffsetY = 0f
+                                                }
+                                                isQuestionReplySelected -> {
+                                                    questionReplyOffsetX = 0f
+                                                    questionReplyOffsetY = 0f
+                                                }
                                                 activeMusic != null -> {
                                                     selectedMusic = activeMusic.copy(offsetX = 0.0, offsetY = -0.25)
                                                 }
@@ -1327,6 +1530,16 @@ fun VerticalStatusComposerScreen(
                                                     pollQuestion = ""
                                                     pollOptions = listOf("", "")
                                                     isPollSelected = false
+                                                }
+                                                isQuestionBoxSelected -> {
+                                                    questionBoxPrompt = ""
+                                                    isQuestionBoxSelected = false
+                                                }
+                                                isQuestionReplySelected -> {
+                                                    questionReplyPrompt = ""
+                                                    questionReplyText = ""
+                                                    questionReplyAuthorName = ""
+                                                    isQuestionReplySelected = false
                                                 }
                                                 activeMusic != null -> {
                                                     isComposerMusicPlaying = false
@@ -1552,6 +1765,16 @@ fun VerticalStatusComposerScreen(
                                         .testTag("status_add_poll_button")
                                 )
                                 StudioToolTile(
+                                    label = "Soru Sor",
+                                    icon = Icons.Rounded.Quiz,
+                                    accentColor = Color(0xFFA855F7),
+                                    isActive = hasQuestionBox,
+                                    onClick = { showQuestionBoxEditorSheet = true },
+                                    modifier = Modifier
+                                        .width(68.dp)
+                                        .testTag("status_add_question_box_button")
+                                )
+                                StudioToolTile(
                                     label = "Müzik",
                                     icon = Icons.Rounded.MusicNote,
                                     accentColor = PurpleAccent,
@@ -1728,9 +1951,34 @@ fun VerticalStatusComposerScreen(
                 overlays.add(sticker.copy(y = staggerY))
                 selectedOverlayId = sticker.id
                 isPollSelected = false
+                isQuestionBoxSelected = false
+                isQuestionReplySelected = false
                 isMusicSelected = false
             },
+            onOpenQuestionBox = { showQuestionBoxEditorSheet = true },
+            hasQuestionBox = hasQuestionBox,
             onDismiss = { showStickerSheet = false }
+        )
+    }
+
+    if (showQuestionBoxEditorSheet) {
+        StatusQuestionBoxEditorSheet(
+            initialPrompt = questionBoxPrompt,
+            onSave = { prompt ->
+                questionBoxPrompt = prompt
+                isQuestionBoxSelected = true
+                isQuestionReplySelected = false
+                isPollSelected = false
+                selectedOverlayId = null
+                isMusicSelected = false
+                showQuestionBoxEditorSheet = false
+            },
+            onRemove = {
+                questionBoxPrompt = ""
+                isQuestionBoxSelected = false
+                showQuestionBoxEditorSheet = false
+            },
+            onDismiss = { showQuestionBoxEditorSheet = false }
         )
     }
 

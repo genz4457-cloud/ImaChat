@@ -3,6 +3,7 @@ package com.example.features.admin
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.model.Channel
+import com.example.core.model.ErrorModeConfig
 import com.example.core.model.MaintenanceConfig
 import com.example.core.model.ReportEntry
 import com.example.core.model.SystemNotificationBroadcast
@@ -29,6 +30,10 @@ class AdminControlViewModel(
     val maintenanceConfig: StateFlow<MaintenanceConfig> = repository.observeMaintenanceConfig()
         .catch { emit(MaintenanceConfig(enabled = false)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MaintenanceConfig())
+
+    val errorModeConfig: StateFlow<ErrorModeConfig> = repository.observeErrorModeConfig()
+        .catch { emit(ErrorModeConfig(enabled = false)) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ErrorModeConfig())
 
     val systemNotifications: StateFlow<List<SystemNotificationBroadcast>> = repository.observeSystemNotifications()
         .catch { emit(emptyList()) }
@@ -93,6 +98,26 @@ class AdminControlViewModel(
                 }
             }.onFailure {
                 _feedback.value = it.localizedMessage ?: "Bakım ayarları kaydedilemedi"
+            }
+        }
+    }
+
+    fun setErrorModeEnabled(enabled: Boolean, senderUsername: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.updateErrorModeConfig(
+                enabled = enabled,
+                senderUsername = senderUsername
+            )
+            _isBusy.value = false
+            result.onSuccess {
+                _feedback.value = if (enabled) {
+                    "Hata modu açıldı. Diğer kullanıcılarda tüm özellikler 404 ve sunucu hatası veriyor."
+                } else {
+                    "Hata modu kapatıldı. Uygulama özellikleri normale döndü."
+                }
+            }.onFailure {
+                _feedback.value = it.localizedMessage ?: "Hata modu güncellenemedi"
             }
         }
     }

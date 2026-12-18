@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,8 +42,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,11 +97,7 @@ import com.example.ui.theme.Turquoise
 
 private enum class StatusFeedFilter(val label: String) {
     ALL("Tümü"),
-    UNSEEN("Yeni"),
-    MEDIA_GIF("Fotoğraf / GIF"),
-    TEXT("Metin"),
-    MUSIC("Müzik"),
-    POLL("Anket")
+    UNSEEN("Yeni")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -118,6 +110,8 @@ fun StatusScreen(
     blockedUids: Set<String> = emptySet(),
     settings: UserSettings,
     directoryProfiles: List<PublicProfile> = emptyList(),
+    pendingQuestionReply: com.example.core.model.StatusQuestionResponse? = null,
+    onConsumePendingQuestionReply: () -> Unit = {},
     onOpenStatusViewer: (groups: List<StatusAuthorGroup>, authorUid: String, startStoryIndex: Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -131,6 +125,16 @@ fun StatusScreen(
     var showComposer by rememberSaveable { mutableStateOf(false) }
     var composerLaunchActionName by rememberSaveable { mutableStateOf(StatusComposerLaunchAction.NONE.name) }
     var selectedFilter by rememberSaveable { mutableStateOf(StatusFeedFilter.ALL.name) }
+    var activeQuestionReply by remember { mutableStateOf<com.example.core.model.StatusQuestionResponse?>(null) }
+
+    LaunchedEffect(pendingQuestionReply?.id) {
+        if (pendingQuestionReply != null) {
+            activeQuestionReply = pendingQuestionReply
+            composerLaunchActionName = StatusComposerLaunchAction.NONE.name
+            showComposer = true
+            onConsumePendingQuestionReply()
+        }
+    }
 
     val allStories = (statusesState as? UiState.Success)?.data.orEmpty()
 
@@ -155,11 +159,13 @@ fun StatusScreen(
             isPublishing = isPublishing,
             followerUids = followerUids,
             candidateProfiles = candidateProfiles,
+            initialQuestionReply = activeQuestionReply,
             onBack = {
                 showComposer = false
+                activeQuestionReply = null
                 composerLaunchActionName = StatusComposerLaunchAction.NONE.name
             },
-            onPublishText = { text, fontSize, textColorHex, bgHex, align, pos, privacy, selectedAudienceUids, textScale, textOffsetX, textOffsetY, durationSec, music, overlays, pollQuestion, pollOptions, pollOffsetX, pollOffsetY, pollScale, allowShare ->
+            onPublishText = { text, fontSize, textColorHex, bgHex, align, pos, privacy, selectedAudienceUids, textScale, textOffsetX, textOffsetY, durationSec, music, overlays, pollQuestion, pollOptions, pollOffsetX, pollOffsetY, pollScale, allowShare, questionDraft ->
                 val me = myProfile ?: run {
                     statusViewModel.showFeedback("Profil bilgisi yükleniyor, lütfen tekrar deneyin.")
                     return@VerticalStatusComposerScreen
@@ -186,13 +192,24 @@ fun StatusScreen(
                     pollOffsetX = pollOffsetX.toDouble(),
                     pollOffsetY = pollOffsetY.toDouble(),
                     pollScale = pollScale.toDouble(),
+                    questionBoxPrompt = questionDraft.boxPrompt,
+                    questionBoxOffsetX = questionDraft.boxOffsetX.toDouble(),
+                    questionBoxOffsetY = questionDraft.boxOffsetY.toDouble(),
+                    questionBoxScale = questionDraft.boxScale.toDouble(),
+                    questionReplyPrompt = questionDraft.replyPrompt,
+                    questionReplyText = questionDraft.replyText,
+                    questionReplyAuthorName = questionDraft.replyAuthorName,
+                    questionReplyOffsetX = questionDraft.replyOffsetX.toDouble(),
+                    questionReplyOffsetY = questionDraft.replyOffsetY.toDouble(),
+                    questionReplyScale = questionDraft.replyScale.toDouble(),
                     allowShare = allowShare
                 ) {
                     showComposer = false
+                    activeQuestionReply = null
                     composerLaunchActionName = StatusComposerLaunchAction.NONE.name
                 }
             },
-            onPublishMedia = { type, caption, mediaUrl, privacy, selectedAudienceUids, textColorHex, bgHex, fontSize, mediaScale, mediaOffsetX, mediaOffsetY, textScale, textOffsetX, textOffsetY, durationSec, music, overlays, pollQuestion, pollOptions, pollOffsetX, pollOffsetY, pollScale, allowShare ->
+            onPublishMedia = { type, caption, mediaUrl, privacy, selectedAudienceUids, textColorHex, bgHex, fontSize, mediaScale, mediaOffsetX, mediaOffsetY, textScale, textOffsetX, textOffsetY, durationSec, music, overlays, pollQuestion, pollOptions, pollOffsetX, pollOffsetY, pollScale, allowShare, questionDraft ->
                 val me = myProfile ?: run {
                     statusViewModel.showFeedback("Profil bilgisi yükleniyor, lütfen tekrar deneyin.")
                     return@VerticalStatusComposerScreen
@@ -222,9 +239,20 @@ fun StatusScreen(
                     pollOffsetX = pollOffsetX.toDouble(),
                     pollOffsetY = pollOffsetY.toDouble(),
                     pollScale = pollScale.toDouble(),
+                    questionBoxPrompt = questionDraft.boxPrompt,
+                    questionBoxOffsetX = questionDraft.boxOffsetX.toDouble(),
+                    questionBoxOffsetY = questionDraft.boxOffsetY.toDouble(),
+                    questionBoxScale = questionDraft.boxScale.toDouble(),
+                    questionReplyPrompt = questionDraft.replyPrompt,
+                    questionReplyText = questionDraft.replyText,
+                    questionReplyAuthorName = questionDraft.replyAuthorName,
+                    questionReplyOffsetX = questionDraft.replyOffsetX.toDouble(),
+                    questionReplyOffsetY = questionDraft.replyOffsetY.toDouble(),
+                    questionReplyScale = questionDraft.replyScale.toDouble(),
                     allowShare = allowShare
                 ) {
                     showComposer = false
+                    activeQuestionReply = null
                     composerLaunchActionName = StatusComposerLaunchAction.NONE.name
                 }
             }
@@ -333,21 +361,6 @@ fun StatusScreen(
                     when (activeFilter) {
                         StatusFeedFilter.ALL -> otherGroups
                         StatusFeedFilter.UNSEEN -> otherGroups.filter { it.hasUnseen }
-                        StatusFeedFilter.MEDIA_GIF -> otherGroups.filter { grp ->
-                            grp.stories.any { s ->
-                                s.statusType != StatusType.TEXT.name ||
-                                    s.overlays.any { it.kind == "GIF" }
-                            }
-                        }
-                        StatusFeedFilter.TEXT -> otherGroups.filter { grp ->
-                            grp.stories.any { it.statusType == StatusType.TEXT.name }
-                        }
-                        StatusFeedFilter.MUSIC -> otherGroups.filter { grp ->
-                            grp.stories.any { it.musicVideoId.isNotBlank() || it.musicAudioUrl.isNotBlank() }
-                        }
-                        StatusFeedFilter.POLL -> otherGroups.filter { grp ->
-                            grp.stories.any { it.pollQuestion.isNotBlank() && it.pollOptions.size >= 2 }
-                        }
                     }
                 }
 
@@ -454,46 +467,6 @@ fun StatusScreen(
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1
                                         )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    listOf(
-                                        Triple("Yazı", Icons.Rounded.TextFields, StatusComposerLaunchAction.TEXT),
-                                        Triple("Fotoğraf", Icons.Rounded.PhotoCamera, StatusComposerLaunchAction.PHOTO),
-                                        Triple("GIF", Icons.Rounded.GifBox, StatusComposerLaunchAction.GIF),
-                                        Triple("Müzik", Icons.Rounded.MusicNote, StatusComposerLaunchAction.MUSIC),
-                                        Triple("Anket", Icons.Rounded.Poll, StatusComposerLaunchAction.POLL)
-                                    ).forEach { (chipLabel, chipIcon, action) ->
-                                        Surface(
-                                            onClick = { openComposer(action) },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                                            modifier = Modifier.testTag("status_quick_launch_${action.name.lowercase()}")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = chipIcon,
-                                                    contentDescription = null,
-                                                    tint = PrimaryBlue,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                                Text(
-                                                    text = chipLabel,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -626,26 +599,69 @@ fun StatusScreen(
                         }
                     }
 
-                    // Filter Chips
+                    // Two-part Filter Bar (Tümü / Yeni)
                     if (otherGroups.isNotEmpty()) {
                         item {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            val unseenGroupsCount = remember(otherGroups) { otherGroups.count { it.hasUnseen } }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                StatusFeedFilter.entries.forEach { filter ->
-                                    val selected = activeFilter == filter
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { selectedFilter = filter.name },
-                                        label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = PrimaryBlue.copy(alpha = 0.16f),
-                                            selectedLabelColor = PrimaryBlue
-                                        )
-                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    StatusFeedFilter.entries.forEach { filter ->
+                                        val selected = activeFilter == filter
+                                        val count = if (filter == StatusFeedFilter.ALL) otherGroups.size else unseenGroupsCount
+                                        Surface(
+                                            onClick = { selectedFilter = filter.name },
+                                            shape = RoundedCornerShape(11.dp),
+                                            color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                            tonalElevation = if (selected) 2.dp else 0.dp,
+                                            shadowElevation = if (selected) 1.dp else 0.dp,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("status_filter_${filter.name.lowercase()}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Text(
+                                                    text = filter.label,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (count > 0) {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = if (selected) PrimaryBlue.copy(alpha = 0.14f)
+                                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)
+                                                    ) {
+                                                        Text(
+                                                            text = count.toString(),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (selected) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -758,6 +774,8 @@ private fun StatusGroupPreviewCard(
                 Spacer(modifier = Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val hasPoll = latestStory.pollQuestion.isNotBlank() && latestStory.pollOptions.size >= 2
+                    val hasQuestionBox = latestStory.questionBoxPrompt.isNotBlank()
+                    val hasQuestionReply = latestStory.questionReplyText.isNotBlank()
                     val hasGifOverlay = latestStory.overlays.any { it.kind == "GIF" }
                     val isGifMedia = latestStory.statusType == StatusType.IMAGE.name &&
                         StatusGifCache.isAnimatedGifDataUrl(latestStory.mediaUrl)
@@ -782,6 +800,8 @@ private fun StatusGroupPreviewCard(
                         .trim()
                     Text(
                         text = when {
+                            hasQuestionReply -> "Yanıt: ${latestStory.questionReplyText}"
+                            hasQuestionBox -> "Soru: ${latestStory.questionBoxPrompt}"
                             hasPoll -> "Anket: ${latestStory.pollQuestion}"
                             latestStory.textContent.isNotBlank() -> latestStory.textContent
                             overlayPreview.isNotBlank() -> overlayPreview

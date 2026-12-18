@@ -10,6 +10,7 @@ import com.example.core.model.StatusLike
 import com.example.core.model.StatusMusicTrack
 import com.example.core.model.StatusOverlayItem
 import com.example.core.model.StatusPrivacy
+import com.example.core.model.StatusQuestionResponse
 import com.example.core.model.StatusStory
 import com.example.core.model.StatusType
 import com.example.core.model.StatusView
@@ -252,6 +253,9 @@ class StatusViewModel(
     fun observeComments(statusId: String, visibilityPublic: Boolean, authorUid: String) =
         repository.observeComments(statusId, visibilityPublic, authorUid).catch { emit(emptyList<StatusComment>()) }
 
+    fun observeQuestionResponses(statusId: String, authorUid: String) =
+        repository.observeQuestionResponses(statusId, authorUid).catch { emit(emptyList<StatusQuestionResponse>()) }
+
     fun publishTextStatus(
         author: PublicProfile,
         text: String,
@@ -274,11 +278,23 @@ class StatusViewModel(
         pollOffsetX: Double = 0.0,
         pollOffsetY: Double = 0.0,
         pollScale: Double = 1.0,
+        questionBoxPrompt: String = "",
+        questionBoxOffsetX: Double = 0.0,
+        questionBoxOffsetY: Double = 0.16,
+        questionBoxScale: Double = 1.0,
+        questionReplyPrompt: String = "",
+        questionReplyText: String = "",
+        questionReplyAuthorName: String = "",
+        questionReplyOffsetX: Double = 0.0,
+        questionReplyOffsetY: Double = -0.06,
+        questionReplyScale: Double = 1.0,
         allowShare: Boolean = true,
         onSuccess: () -> Unit
     ) {
         val hasPoll = pollQuestion.isNotBlank() && pollOptions.count { it.isNotBlank() } >= 2
-        if (text.isBlank() && overlays.isEmpty() && !hasPoll && music == null) {
+        val hasQuestionBox = questionBoxPrompt.isNotBlank()
+        val hasQuestionReply = questionReplyText.isNotBlank()
+        if (text.isBlank() && overlays.isEmpty() && !hasPoll && !hasQuestionBox && !hasQuestionReply && music == null) {
             _feedback.value = "Durum içeriği boş olamaz."
             return
         }
@@ -303,6 +319,16 @@ class StatusViewModel(
                     pollOffsetX = pollOffsetX,
                     pollOffsetY = pollOffsetY,
                     pollScale = pollScale,
+                    questionBoxPrompt = questionBoxPrompt,
+                    questionBoxOffsetX = questionBoxOffsetX,
+                    questionBoxOffsetY = questionBoxOffsetY,
+                    questionBoxScale = questionBoxScale,
+                    questionReplyPrompt = questionReplyPrompt,
+                    questionReplyText = questionReplyText,
+                    questionReplyAuthorName = questionReplyAuthorName,
+                    questionReplyOffsetX = questionReplyOffsetX,
+                    questionReplyOffsetY = questionReplyOffsetY,
+                    questionReplyScale = questionReplyScale,
                     allowShare = allowShare
                 ).onSuccess {
                     _feedback.value = "Durum paylaşıldı."
@@ -341,6 +367,16 @@ class StatusViewModel(
         pollOffsetX: Double = 0.0,
         pollOffsetY: Double = 0.0,
         pollScale: Double = 1.0,
+        questionBoxPrompt: String = "",
+        questionBoxOffsetX: Double = 0.0,
+        questionBoxOffsetY: Double = 0.16,
+        questionBoxScale: Double = 1.0,
+        questionReplyPrompt: String = "",
+        questionReplyText: String = "",
+        questionReplyAuthorName: String = "",
+        questionReplyOffsetX: Double = 0.0,
+        questionReplyOffsetY: Double = -0.06,
+        questionReplyScale: Double = 1.0,
         allowShare: Boolean = true,
         onSuccess: () -> Unit
     ) {
@@ -367,6 +403,16 @@ class StatusViewModel(
                     pollOffsetX = pollOffsetX,
                     pollOffsetY = pollOffsetY,
                     pollScale = pollScale,
+                    questionBoxPrompt = questionBoxPrompt,
+                    questionBoxOffsetX = questionBoxOffsetX,
+                    questionBoxOffsetY = questionBoxOffsetY,
+                    questionBoxScale = questionBoxScale,
+                    questionReplyPrompt = questionReplyPrompt,
+                    questionReplyText = questionReplyText,
+                    questionReplyAuthorName = questionReplyAuthorName,
+                    questionReplyOffsetX = questionReplyOffsetX,
+                    questionReplyOffsetY = questionReplyOffsetY,
+                    questionReplyScale = questionReplyScale,
                     allowShare = allowShare
                 ).onSuccess {
                     _feedback.value = "Durum paylaşıldı."
@@ -418,6 +464,33 @@ class StatusViewModel(
             repository.addComment(story, commenter, text, replyToUid)
                 .onSuccess { _feedback.value = "Yorum gönderildi." }
                 .onFailure { _feedback.value = it.message ?: "Yorum gönderilemedi." }
+        }
+    }
+
+    fun submitQuestionResponse(
+        story: StatusStory,
+        sender: PublicProfile,
+        text: String,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.submitQuestionResponse(story, sender, text)
+                .onSuccess {
+                    _feedback.value = "Mesajın durum sahibine iletildi."
+                    onResult(true)
+                }
+                .onFailure {
+                    _feedback.value = unwrapFirestoreMessage(it, "Mesaj gönderilemedi.")
+                    onResult(false)
+                }
+        }
+    }
+
+    fun deleteQuestionResponse(statusId: String, questionId: String) {
+        viewModelScope.launch {
+            repository.deleteQuestionResponse(statusId, questionId)
+                .onSuccess { _feedback.value = "Yanıt silindi." }
+                .onFailure { _feedback.value = unwrapFirestoreMessage(it, "Yanıt silinemedi.") }
         }
     }
 

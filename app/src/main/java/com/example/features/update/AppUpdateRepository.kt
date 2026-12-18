@@ -5,11 +5,15 @@ import com.example.BuildConfig
 import com.google.firebase.Firebase
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.firestore
+import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
@@ -40,6 +44,18 @@ class AppUpdateRepository(
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+
+    fun observeFirestoreUpdate(): Flow<AppUpdateInfo?> {
+        val db = firestoreProvider() ?: return emptyFlow()
+        return db.collection("app_config")
+            .document("app_update")
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) null
+                else AppUpdateManifestParser.parseFirestoreMap(snap.data.orEmpty())
+            }
+            .catch { emit(null) }
+    }
 
     suspend fun checkForUpdate(
         currentVersionCode: Int = BuildConfig.VERSION_CODE

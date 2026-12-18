@@ -368,6 +368,16 @@ data class StatusStory(
     val pollOffsetX: Double = 0.0,
     val pollOffsetY: Double = 0.0,
     val pollScale: Double = 1.0,
+    val questionBoxPrompt: String = "",
+    val questionBoxOffsetX: Double = 0.0,
+    val questionBoxOffsetY: Double = 0.16,
+    val questionBoxScale: Double = 1.0,
+    val questionReplyPrompt: String = "",
+    val questionReplyText: String = "",
+    val questionReplyAuthorName: String = "",
+    val questionReplyOffsetX: Double = 0.0,
+    val questionReplyOffsetY: Double = -0.06,
+    val questionReplyScale: Double = 1.0,
     val allowShare: Boolean = true,
     val privacy: String = StatusPrivacy.PUBLIC.name,
     val visibilityPublic: Boolean = true,
@@ -388,6 +398,20 @@ data class StatusStory(
     val musicOffsetY: Double = -0.30,
     val musicScale: Double = 0.85,
     val expiresAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StatusQuestionResponse(
+    @DocumentId val id: String = "",
+    val authorUid: String = "",
+    val senderUid: String = "",
+    val senderUsername: String = "",
+    val senderDisplayName: String = "",
+    val senderPhotoUrl: String = "",
+    val prompt: String = "",
+    val text: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -595,6 +619,18 @@ data class MaintenanceConfig(
     val enabled: Boolean = false,
     val title: String = "Uygulama Bakımda",
     val message: String = "İmaChat şu anda bakım çalışması nedeniyle geçici olarak kullanıma kapalıdır. Lütfen daha sonra tekrar deneyin.",
+    val updatedByUid: String = "",
+    val updatedByUsername: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ErrorModeConfig(
+    val enabled: Boolean = false,
+    val errorCode: Int = 404,
+    val title: String = "404 · Sayfa Bulunamadı",
+    val message: String = "İstenen uygulama özelliği şu anda kullanılamıyor veya bulunamadı.",
     val updatedByUid: String = "",
     val updatedByUsername: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null

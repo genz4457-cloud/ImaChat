@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Construction
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -132,6 +133,7 @@ fun ImaChatAdminScreen(
 
     val context = LocalContext.current
     val maintenanceConfig by adminViewModel.maintenanceConfig.collectAsStateWithLifecycle()
+    val errorModeConfig by adminViewModel.errorModeConfig.collectAsStateWithLifecycle()
     val broadcasts by adminViewModel.systemNotifications.collectAsStateWithLifecycle()
     val reports by adminViewModel.allReports.collectAsStateWithLifecycle()
     val moderations by adminViewModel.allModerations.collectAsStateWithLifecycle()
@@ -445,6 +447,139 @@ fun ImaChatAdminScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = if (maintenanceEnabled) "Bakım Modunu Yayınla" else "Bakım Ayarlarını Kaydet",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card 1.5: 404 / HTTP Error Mode Switch (exclusive to @imachat)
+            item(key = "error_mode_card") {
+                val errorModeActive = errorModeConfig.enabled
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(
+                        width = if (errorModeActive) 1.5.dp else 1.dp,
+                        color = if (errorModeActive) ErrorRed.copy(alpha = 0.75f)
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                GradientIconBadge(
+                                    icon = Icons.Rounded.ErrorOutline,
+                                    gradientColors = if (errorModeActive) {
+                                        listOf(ErrorRed, Color(0xFFF97316))
+                                    } else {
+                                        listOf(PurpleAccent, PrimaryBlue)
+                                    },
+                                    size = 42.dp,
+                                    iconSize = 22.dp,
+                                    cornerRadius = 13.dp
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = "404 Hata Modu",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (errorModeActive) {
+                                            "Aktif • Diğer kullanıcılarda 404 / sunucu hatası veriliyor"
+                                        } else {
+                                            "Kapalı • Tüm özellikler normal çalışıyor"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (errorModeActive) ErrorRed else Turquoise
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = errorModeActive,
+                                enabled = !isBusy,
+                                onCheckedChange = { enabled ->
+                                    adminViewModel.setErrorModeEnabled(
+                                        enabled = enabled,
+                                        senderUsername = account?.username ?: "imachat"
+                                    )
+                                },
+                                modifier = Modifier.testTag("admin_error_mode_switch")
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = (if (errorModeActive) ErrorRed else MaterialTheme.colorScheme.surfaceVariant)
+                                .copy(alpha = if (errorModeActive) 0.1f else 0.45f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = if (errorModeActive) ErrorRed else PrimaryBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Bu özellik yalnızca @imachat hesabına özeldir. Açıldığında diğer kullanıcıların tüm ekranları 404, 500, 503 gibi hatalar verir. Kapatıldığında anında düzelir.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                adminViewModel.setErrorModeEnabled(
+                                    enabled = !errorModeActive,
+                                    senderUsername = account?.username ?: "imachat"
+                                )
+                            },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (errorModeActive) Turquoise else ErrorRed
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_error_mode_toggle_button")
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (errorModeActive) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (errorModeActive) "Hata Modunu Kapat (Düzeltsin)" else "Hata Modunu Aç (404 Ver)",
                                     fontWeight = FontWeight.Bold
                                 )
                             }

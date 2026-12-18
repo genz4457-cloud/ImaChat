@@ -58,9 +58,7 @@ object ImaChatNotificationHelper {
     private const val UPDATE_CHANNEL_ID = "imachat_app_updates"
     private const val UPDATE_CHANNEL_NAME = "Uygulama Güncellemeleri"
     private const val UPDATE_CHANNEL_DESC = "İmaChat yeni sürüm ve güncelleme bildirimleri"
-    private const val SYNC_CHANNEL_ID = "imachat_background_sync"
-    private const val SYNC_CHANNEL_NAME = "Anlık Mesaj Bağlantısı"
-    private const val SYNC_CHANNEL_DESC = "Uygulama kapalıyken anlık bildirim alımı"
+    private const val LEGACY_SYNC_CHANNEL_ID = "imachat_background_sync"
     private const val PREFS_NAME = "imachat_system_notif_prefs"
     private const val CHAT_PREFS_NAME = "imachat_chat_notif_prefs"
     private const val USER_NOTIF_PREFS_NAME = "imachat_user_notif_prefs"
@@ -134,52 +132,25 @@ object ImaChatNotificationHelper {
                 }
                 manager.createNotificationChannel(updateChannel)
             }
-            if (manager.getNotificationChannel(SYNC_CHANNEL_ID) == null) {
-                val syncChannel = NotificationChannel(
-                    SYNC_CHANNEL_ID,
-                    SYNC_CHANNEL_NAME,
-                    NotificationManager.IMPORTANCE_MIN
-                ).apply {
-                    description = SYNC_CHANNEL_DESC
-                    setShowBadge(false)
-                    setSound(null, null)
-                    enableVibration(false)
-                }
-                manager.createNotificationChannel(syncChannel)
+            if (manager.getNotificationChannel(LEGACY_SYNC_CHANNEL_ID) != null) {
+                manager.deleteNotificationChannel(LEGACY_SYNC_CHANNEL_ID)
             }
         }
+        cancelLegacyBackgroundSyncNotification(context)
     }
 
-    fun buildBackgroundSyncNotification(
-        context: Context,
-        accountLabel: String? = null
-    ): android.app.Notification {
-        ensureChannel(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    fun cancelLegacyBackgroundSyncNotification(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(SYNC_NOTIFICATION_ID)
         }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            SYNC_NOTIFICATION_ID,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val subtitle = if (!accountLabel.isNullOrBlank()) {
-            "@$accountLabel için anlık mesajlar ve bildirimler dinleniyor"
-        } else {
-            "Anlık mesajlar ve bildirimler arka planda dinleniyor"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                if (manager?.getNotificationChannel(LEGACY_SYNC_CHANNEL_ID) != null) {
+                    manager.deleteNotificationChannel(LEGACY_SYNC_CHANNEL_ID)
+                }
+            }
         }
-        return NotificationCompat.Builder(context, SYNC_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_imachat)
-            .setContentTitle("İmaChat Anlık Bildirim Aktif")
-            .setContentText(subtitle)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setSilent(true)
-            .setOngoing(true)
-            .setShowWhen(false)
-            .setContentIntent(pendingIntent)
-            .build()
     }
 
     fun showAppUpdateNotification(

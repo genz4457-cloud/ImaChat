@@ -3,6 +3,7 @@ package com.example.features.admin
 import com.example.core.firebase.OperationType
 import com.example.core.firebase.handleFirestoreError
 import com.example.core.model.Channel
+import com.example.core.model.ErrorModeConfig
 import com.example.core.model.MaintenanceConfig
 import com.example.core.model.ReportEntry
 import com.example.core.model.SystemNotificationBroadcast
@@ -57,6 +58,55 @@ class AdminControlRepository(
             db.document(path).set(
                 mapOf(
                     "enabled" to enabled,
+                    "title" to cleanTitle,
+                    "message" to cleanMessage,
+                    "updatedByUid" to uid,
+                    "updatedByUsername" to senderUsername.trim().take(40),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeErrorModeConfig(): Flow<ErrorModeConfig> {
+        return db.collection("app_config")
+            .document("error_mode")
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) {
+                    ErrorModeConfig(enabled = false)
+                } else {
+                    snap.toObject(ErrorModeConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: ErrorModeConfig(enabled = false)
+                }
+            }
+    }
+
+    suspend fun updateErrorModeConfig(
+        enabled: Boolean,
+        senderUsername: String,
+        errorCode: Int = 404,
+        title: String = "404 · Sayfa Bulunamadı",
+        message: String = "İstenen uygulama özelliği şu anda kullanılamıyor veya bulunamadı."
+    ): Result<Unit> {
+        val path = "app_config/error_mode"
+        return try {
+            val uid = requireUid()
+            val safeCode = errorCode.coerceIn(400, 599)
+            val cleanTitle = title.trim().ifBlank { "404 · Sayfa Bulunamadı" }.take(100)
+            val cleanMessage = message.trim()
+                .ifBlank { "İstenen uygulama özelliği şu anda kullanılamıyor veya bulunamadı." }
+                .take(600)
+            db.document(path).set(
+                mapOf(
+                    "enabled" to enabled,
+                    "errorCode" to safeCode,
                     "title" to cleanTitle,
                     "message" to cleanMessage,
                     "updatedByUid" to uid,

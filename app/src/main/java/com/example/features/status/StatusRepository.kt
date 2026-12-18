@@ -9,6 +9,7 @@ import com.example.core.model.StatusLike
 import com.example.core.model.StatusMusicTrack
 import com.example.core.model.StatusOverlayItem
 import com.example.core.model.StatusPrivacy
+import com.example.core.model.StatusQuestionResponse
 import com.example.core.model.StatusStory
 import com.example.core.model.StatusType
 import com.example.core.model.StatusView
@@ -147,6 +148,20 @@ class StatusRepository(
         }
     }
 
+    fun observeQuestionResponses(statusId: String, authorUid: String): Flow<List<StatusQuestionResponse>> {
+        val uid = auth.currentUser?.uid ?: ""
+        val base = db.collection("statuses").document(statusId).collection("questions")
+        val query = if (uid == authorUid) {
+            base.whereEqualTo("authorUid", authorUid)
+        } else {
+            base.whereEqualTo("senderUid", uid)
+        }
+        return query.snapshots().map { snap ->
+            snap.toObjects(StatusQuestionResponse::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+        }
+    }
+
     suspend fun publishStatus(
         author: PublicProfile,
         statusType: StatusType,
@@ -174,6 +189,16 @@ class StatusRepository(
         pollOffsetX: Double = 0.0,
         pollOffsetY: Double = 0.0,
         pollScale: Double = 1.0,
+        questionBoxPrompt: String = "",
+        questionBoxOffsetX: Double = 0.0,
+        questionBoxOffsetY: Double = 0.16,
+        questionBoxScale: Double = 1.0,
+        questionReplyPrompt: String = "",
+        questionReplyText: String = "",
+        questionReplyAuthorName: String = "",
+        questionReplyOffsetX: Double = 0.0,
+        questionReplyOffsetY: Double = -0.06,
+        questionReplyScale: Double = 1.0,
         allowShare: Boolean = true
     ): Result<Unit> {
         val uid = requireUid()
@@ -276,6 +301,22 @@ class StatusRepository(
                 payloadMap["pollOffsetX"] = pollOffsetX.coerceIn(-1.0, 1.0)
                 payloadMap["pollOffsetY"] = pollOffsetY.coerceIn(-1.0, 1.0)
                 payloadMap["pollScale"] = pollScale.coerceIn(0.4, 3.0)
+            }
+            val cleanQuestionBoxPrompt = questionBoxPrompt.trim().take(160)
+            if (cleanQuestionBoxPrompt.isNotEmpty()) {
+                payloadMap["questionBoxPrompt"] = cleanQuestionBoxPrompt
+                payloadMap["questionBoxOffsetX"] = questionBoxOffsetX.coerceIn(-1.0, 1.0)
+                payloadMap["questionBoxOffsetY"] = questionBoxOffsetY.coerceIn(-1.0, 1.0)
+                payloadMap["questionBoxScale"] = questionBoxScale.coerceIn(0.5, 2.0)
+            }
+            val cleanQuestionReplyText = questionReplyText.trim().take(500)
+            if (cleanQuestionReplyText.isNotEmpty()) {
+                payloadMap["questionReplyPrompt"] = questionReplyPrompt.trim().take(160)
+                payloadMap["questionReplyText"] = cleanQuestionReplyText
+                payloadMap["questionReplyAuthorName"] = questionReplyAuthorName.trim().take(80)
+                payloadMap["questionReplyOffsetX"] = questionReplyOffsetX.coerceIn(-1.0, 1.0)
+                payloadMap["questionReplyOffsetY"] = questionReplyOffsetY.coerceIn(-1.0, 1.0)
+                payloadMap["questionReplyScale"] = questionReplyScale.coerceIn(0.5, 2.0)
             }
             music?.takeIf { cleanMusicId != null || cleanMusicAudioUrl != null }?.let { activeMusic ->
                 val safeMusicDuration = activeMusic.durationSec.coerceIn(0, 3600)
@@ -529,6 +570,78 @@ class StatusRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, commentRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitQuestionResponse(
+        story: StatusStory,
+        sender: PublicProfile,
+        text: String
+    ): Result<Unit> {
+        val uid = requireUid()
+        val cleanText = text.trim().take(400)
+        if (cleanText.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Mesaj boş olamaz."))
+        }
+        val cleanUsername = sender.username.trim().ifBlank { "kullanici" }.take(30)
+        val cleanDisplayName = sender.displayName.trim().ifBlank { cleanUsername }.take(60)
+        val cleanPhotoUrl = sender.photoUrl.trim().takeIf { it.length <= 350_000 }.orEmpty()
+        val cleanPrompt = story.questionBoxPrompt.trim().take(160)
+        val qRef = db.collection("statuses").document(story.id).collection("questions").document()
+        return try {
+            val batch = db.batch()
+            batch.set(
+                qRef,
+                mapOf(
+                    "authorUid" to story.authorUid,
+                    "senderUid" to uid,
+                    "senderUsername" to cleanUsername,
+                    "senderDisplayName" to cleanDisplayName,
+                    "senderPhotoUrl" to cleanPhotoUrl,
+                    "prompt" to cleanPrompt,
+                    "text" to cleanText,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (story.authorUid != uid) {
+                batch.set(
+                    db.collection("notifications").document(),
+                    mapOf(
+                        "recipientUid" to story.authorUid,
+                        "actorUid" to uid,
+                        "actorUsername" to cleanUsername,
+                        "actorDisplayName" to cleanDisplayName,
+                        "actorPhotoUrl" to cleanPhotoUrl,
+                        "type" to NotificationType.STATUS_COMMENT.name,
+                        "title" to "Soru kutusuna yeni yanıt",
+                        "body" to "@$cleanUsername: ${cleanText.take(100)}",
+                        "targetId" to story.id,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, qRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteQuestionResponse(statusId: String, questionId: String): Result<Unit> {
+        val path = "statuses/$statusId/questions/$questionId"
+        return try {
+            requireUid()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
