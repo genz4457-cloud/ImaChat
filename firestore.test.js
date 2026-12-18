@@ -3437,4 +3437,171 @@ test("POST_SHARE batch (message create + chat update) succeeds for DM, non-admin
   await assertSucceeds(grpBatch.commit());
 });
 
+test("app_config/error_mode is writable only by @imachat, readable by signed-in users, and rejects invalid payloads", async () => {
+  const IMACHAT_UID = "imachat_official_error_uid";
+  const now = pastDate(5_000);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("public_profiles").doc(IMACHAT_UID).set({
+      uid: IMACHAT_UID,
+      username: "imachat",
+      usernameLower: "imachat",
+      displayName: "İmaChat",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const imachatDb = testEnv.authenticatedContext(IMACHAT_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Regular user cannot create/update error_mode
+  await assertFails(
+    aliceDb.collection("app_config").doc("error_mode").set({
+      enabled: true,
+      errorCode: 404,
+      title: "404 · Sayfa Bulunamadı",
+      message: "Yetkisiz deneme",
+      updatedByUid: ALICE_UID,
+      updatedByUsername: "alice",
+      updatedAt: now,
+    })
+  );
+
+  // @imachat cannot write out-of-range HTTP status code
+  await assertFails(
+    imachatDb.collection("app_config").doc("error_mode").set({
+      enabled: true,
+      errorCode: 200,
+      title: "Geçersiz Kod",
+      message: "400-599 aralığında olmalı",
+      updatedByUid: IMACHAT_UID,
+      updatedByUsername: "imachat",
+      updatedAt: now,
+    })
+  );
+
+  // @imachat CAN enable and disable error_mode
+  await assertSucceeds(
+    imachatDb.collection("app_config").doc("error_mode").set({
+      enabled: true,
+      errorCode: 404,
+      title: "404 · Sayfa Bulunamadı",
+      message: "İstenen uygulama özelliği şu anda kullanılamıyor veya bulunamadı.",
+      updatedByUid: IMACHAT_UID,
+      updatedByUsername: "imachat",
+      updatedAt: now,
+    })
+  );
+
+  // Signed-in user can read; unauthenticated user cannot
+  await assertSucceeds(aliceDb.collection("app_config").doc("error_mode").get());
+  await assertFails(unauthDb.collection("app_config").doc("error_mode").get());
+
+  // @imachat can turn it back off
+  await assertSucceeds(
+    imachatDb.collection("app_config").doc("error_mode").update({
+      enabled: false,
+      updatedAt: pastDate(1_000),
+    })
+  );
+});
+
+test("Status question box sticker allows private responses visible only to author and sender, plus re-shared answer status", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate(4_000);
+
+  // Alice creates a public status with a custom question box prompt
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_qbox_1").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "",
+      backgroundColorHex: "#2878F0",
+      questionBoxPrompt: "Bana istediğin bir şeyi sor!",
+      questionBoxOffsetX: 0.0,
+      questionBoxOffsetY: 0.14,
+      questionBoxScale: 1.0,
+      allowShare: true,
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 30,
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+
+  // Bob submits a question response
+  await assertSucceeds(
+    bobDb.collection("statuses").doc("st_qbox_1").collection("questions").doc("q_bob_1").set({
+      authorUid: ALICE_UID,
+      senderUid: BOB_UID,
+      senderUsername: "bob_dev",
+      senderDisplayName: "Bob",
+      senderPhotoUrl: "",
+      prompt: "Bana istediğin bir şeyi sor!",
+      text: "En sevdiğin uygulama özelliği nedir?",
+      createdAt: now,
+    })
+  );
+
+  // Author Alice and sender Bob CAN read Bob's response; Charlie CANNOT
+  await assertSucceeds(aliceDb.collection("statuses").doc("st_qbox_1").collection("questions").doc("q_bob_1").get());
+  await assertSucceeds(bobDb.collection("statuses").doc("st_qbox_1").collection("questions").doc("q_bob_1").get());
+  await assertFails(charlieDb.collection("statuses").doc("st_qbox_1").collection("questions").doc("q_bob_1").get());
+
+  // Author Alice can list all responses for her status
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_qbox_1").collection("questions").where("authorUid", "==", ALICE_UID).get()
+  );
+
+  // Alice re-shares Bob's response in a new status
+  await assertSucceeds(
+    aliceDb.collection("statuses").doc("st_qbox_reply").set({
+      authorUid: ALICE_UID,
+      authorUsername: "alice_dev",
+      authorDisplayName: "Alice",
+      statusType: "TEXT",
+      textContent: "Kesinlikle durum soru kutusu!",
+      backgroundColorHex: "#142D4E",
+      questionReplyPrompt: "Bana istediğin bir şeyi sor!",
+      questionReplyText: "En sevdiğin uygulama özelliği nedir?",
+      questionReplyAuthorName: "Bob",
+      questionReplyOffsetX: 0.0,
+      questionReplyOffsetY: -0.06,
+      questionReplyScale: 1.0,
+      allowShare: true,
+      privacy: "PUBLIC",
+      visibilityPublic: true,
+      audienceUids: [ALICE_UID],
+      viewsCount: 0,
+      likesCount: 0,
+      commentsCount: 0,
+      durationSec: 30,
+      expiresAt: futureDate(),
+      createdAt: now,
+    })
+  );
+
+  // Charlie cannot delete Bob's question response; Alice can
+  await assertFails(charlieDb.collection("statuses").doc("st_qbox_1").collection("questions").doc("q_bob_1").delete());
+  await assertSucceeds(aliceDb.collection("statuses").doc("st_qbox_1").collection("questions").doc("q_bob_1").delete());
+});
+
+
+
 
