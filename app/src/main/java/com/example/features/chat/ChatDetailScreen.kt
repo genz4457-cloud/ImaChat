@@ -262,10 +262,7 @@ fun ChatDetailScreen(
     onOpenGroupInviteLink: (String) -> Unit = {},
     onBlockUser: (PublicProfile) -> Unit,
     onReport: (String, String, String, String) -> Unit,
-    onStartVoiceCall: ((PublicProfile) -> Unit)? = null,
-    activeGroupCall: com.example.core.model.GroupVoiceCall? = null,
-    onStartGroupVoiceCall: ((ChatRoom) -> Unit)? = null,
-    onJoinGroupVoiceCall: ((com.example.core.model.GroupVoiceCall) -> Unit)? = null
+    onStartVoiceCall: ((PublicProfile) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -948,22 +945,6 @@ fun ChatDetailScreen(
                                 onClick = { showVideoCallComingSoon = true },
                                 modifier = Modifier.testTag("chat_video_call_button")
                             )
-                        } else if (isGroupChat && !isLeftGroupMember && room != null && onStartGroupVoiceCall != null && (!room.onlyAdminsCanCall || isGroupAdmin)) {
-                            val hasActiveCall = activeGroupCall != null
-                            TonalActionIconButton(
-                                icon = Icons.Rounded.Call,
-                                contentDescription = if (hasActiveCall) "Grup aramasına katıl" else "Grup Sesli Arama",
-                                tint = if (hasActiveCall) Color(0xFF059669) else PrimaryBlue,
-                                containerColor = if (hasActiveCall) Color(0xFF059669).copy(alpha = 0.16f) else PrimaryBlue.copy(alpha = 0.12f),
-                                onClick = {
-                                    if (activeGroupCall != null && onJoinGroupVoiceCall != null) {
-                                        onJoinGroupVoiceCall(activeGroupCall)
-                                    } else {
-                                        onStartGroupVoiceCall(room)
-                                    }
-                                },
-                                modifier = Modifier.testTag("group_voice_call_button")
-                            )
                         }
                         TonalActionIconButton(
                             icon = Icons.Rounded.Search,
@@ -1083,59 +1064,6 @@ fun ChatDetailScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-            if (isGroupChat && !isLeftGroupMember && activeGroupCall != null && onJoinGroupVoiceCall != null) {
-                Surface(
-                    color = Color(0xFF059669),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onJoinGroupVoiceCall(activeGroupCall) }
-                        .testTag("group_active_call_banner")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Call,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Grup araması devam ediyor",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${activeGroupCall.joinedUids.size} kişi görüşmede • Katılmak için dokun",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.9f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Surface(
-                            color = Color.White,
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Text(
-                                text = "Katıl",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF059669),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
             AnimatedVisibility(visible = showSearchBar) {
                 val filteredCount = if (messagesState is UiState.Success) {
                     ChatMessageSearchHelper.filterMessages(
@@ -1600,18 +1528,9 @@ fun ChatDetailScreen(
                                                         onOpenInviteLink = { link ->
                                                             onOpenGroupInviteLink(link)
                                                         },
-                                                        onCallBack = when {
-                                                            !isSelfChat && otherProfile != null && onStartVoiceCall != null -> {
-                                                                { onStartVoiceCall(otherProfile) }
-                                                            }
-                                                            isGroupChat && !isLeftGroupMember && activeGroupCall != null && onJoinGroupVoiceCall != null -> {
-                                                                { onJoinGroupVoiceCall(activeGroupCall) }
-                                                            }
-                                                            isGroupChat && !isLeftGroupMember && room != null && onStartGroupVoiceCall != null && (!room.onlyAdminsCanCall || isGroupAdmin) -> {
-                                                                { onStartGroupVoiceCall(room) }
-                                                            }
-                                                            else -> null
-                                                        },
+                                                        onCallBack = if (!isSelfChat && otherProfile != null && onStartVoiceCall != null) {
+                                                            { onStartVoiceCall(otherProfile) }
+                                                        } else null,
                                                         onTap = {
                                                             if (isSelectionMode) {
                                                                 selectedMessageIds = if (isSelected) {
@@ -2551,66 +2470,6 @@ fun ChatDetailScreen(
                                     strings.onlyAdminsCanMessageNotice
                                 } else {
                                     strings.everyoneCanMessage
-                                },
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isAdmin) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                Text(
-                                    text = "Herkes Arayabilir",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "Kapalıysa yalnızca grup yöneticileri grup araması başlatabilir",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = !room.onlyAdminsCanCall,
-                                onCheckedChange = { everyoneAllowed ->
-                                    chatViewModel.setOnlyAdminsCanCall(room, !everyoneAllowed)
-                                },
-                                modifier = Modifier.testTag("group_only_admins_call_switch")
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Call,
-                                contentDescription = null,
-                                tint = if (room.onlyAdminsCanCall) ErrorRed else Color(0xFF059669),
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = if (room.onlyAdminsCanCall) {
-                                    "Bu grupta yalnızca yöneticiler arama başlatabilir."
-                                } else {
-                                    "Tüm üyeler grup araması başlatabilir."
                                 },
                                 style = MaterialTheme.typography.bodyMedium
                             )
@@ -4765,33 +4624,20 @@ private fun CallLogMessageCard(
         else -> PrimaryBlue.copy(alpha = 0.12f)
     }
 
-    val isGroupCall = message.id.startsWith("grpcall_") ||
-        message.text.contains("grup", ignoreCase = true)
-
     val titleText = when (status) {
-        CallStatus.RINGING -> when {
-            isGroupCall -> if (isMine) "Grup araması başlatıldı..." else "Grup sesli araması"
-            isMine -> "Sesli arama yapılıyor..."
-            else -> "Gelen sesli arama"
-        }
-        CallStatus.ACCEPTED -> if (isGroupCall) "Grup araması devam ediyor" else "Sesli arama devam ediyor"
-        CallStatus.MISSED -> if (isGroupCall) "Cevapsız grup araması" else if (isMine) "Cevapsız arama" else "Cevapsız sesli arama"
-        CallStatus.REJECTED -> if (isGroupCall) "Reddedilen grup araması" else if (isMine) "Arama reddedildi" else "Reddedilen sesli arama"
+        CallStatus.RINGING -> if (isMine) "Sesli arama yapılıyor..." else "Gelen sesli arama"
+        CallStatus.ACCEPTED -> "Sesli arama devam ediyor"
+        CallStatus.MISSED -> if (isMine) "Cevapsız arama" else "Cevapsız sesli arama"
+        CallStatus.REJECTED -> if (isMine) "Arama reddedildi" else "Reddedilen sesli arama"
         CallStatus.BUSY -> "Kullanıcı meşgul"
-        CallStatus.CANCELLED -> if (isGroupCall) "İptal edilen grup araması" else if (isMine) "İptal edilen arama" else "Cevapsız sesli arama"
-        CallStatus.ENDED -> if (isGroupCall) {
-            if (message.mediaDurationSec > 0L) "Grup sesli görüşmesi" else "Grup sesli araması"
-        } else {
-            if (message.mediaDurationSec > 0L) "Sesli görüşme" else "Sesli arama"
-        }
-        null -> message.text.ifBlank { if (isGroupCall) "Grup sesli araması" else "Sesli arama" }
+        CallStatus.CANCELLED -> if (isMine) "İptal edilen arama" else "Cevapsız sesli arama"
+        CallStatus.ENDED -> "Sesli arama"
+        null -> message.text.ifBlank { "Sesli arama" }
     }
 
     val subtitleText = when {
-        message.mediaDurationSec > 0L -> "Süre: ${formatCallDuration(message.mediaDurationSec)}"
-        status == CallStatus.ACCEPTED && isGroupCall -> message.text.ifBlank { "Katılmak için dokun" }
-        status == CallStatus.RINGING -> if (isMine) "Giden arama" else "Yanıtlamak için dokun"
-        status == CallStatus.REJECTED -> "Arama reddedildi"
+        message.mediaDurationSec > 0L -> formatCallDuration(message.mediaDurationSec)
+        status == CallStatus.RINGING -> if (isMine) "Giden arama" else "Yanıtlamak için aç"
         isMissedOrDeclined -> "Geri aramak için dokun"
         isMine -> "Giden sesli arama"
         else -> "Gelen sesli arama"

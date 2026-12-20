@@ -222,7 +222,6 @@ data class ChatRoom(
     val groupPhotoUrl: String = "",
     val inviteCode: String = "",
     val onlyAdminsCanMessage: Boolean = false,
-    val onlyAdminsCanCall: Boolean = false,
     val memberUids: List<String> = emptyList(),
     val leftMemberUids: List<String> = emptyList(),
     val adminUids: List<String> = emptyList(),
@@ -742,37 +741,3 @@ data class CallIceCandidate(
     val candidate: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
-
-@Keep
-@IgnoreExtraProperties
-data class GroupVoiceCall(
-    @DocumentId val id: String = "",
-    val chatId: String = "",
-    val groupName: String = "",
-    val groupPhotoUrl: String = "",
-    val startedByUid: String = "",
-    val startedByUsername: String = "",
-    val startedByDisplayName: String = "",
-    val participantUids: List<String> = emptyList(),
-    val joinedUids: List<String> = emptyList(),
-    val declinedUids: List<String> = emptyList(),
-    val memberSummaries: Map<String, Map<String, Any?>> = emptyMap(),
-    val status: String = CallStatus.RINGING.name,
-    val durationSec: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    val endedAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
-)
-
-@Keep
-@IgnoreExtraProperties
-data class GroupCallPeerSignal(
-    @DocumentId val id: String = "",
-    val offererUid: String = "",
-    val answererUid: String = "",
-    val participantUids: List<String> = emptyList(),
-    val offerSdp: String = "",
-    val answerSdp: String = "",
-    @ServerTimestamp val updatedAt: Timestamp? = null
-)
-

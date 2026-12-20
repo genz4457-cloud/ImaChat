@@ -117,14 +117,10 @@ import com.example.features.auth.SplashScreen
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.features.calls.ActiveCallMiniBanner
-import com.example.features.calls.ActiveGroupCallMiniBanner
 import com.example.features.calls.CallPhase
 import com.example.features.calls.CallsRepository
 import com.example.features.calls.CallsScreen
 import com.example.features.calls.CallsViewModel
-import com.example.features.calls.GroupCallOverlay
-import com.example.features.calls.GroupCallsRepository
-import com.example.features.calls.GroupCallsViewModel
 import com.example.features.calls.VoiceCallOverlay
 import com.example.features.channels.ChannelDetailScreen
 import com.example.features.channels.ChannelRepository
@@ -440,12 +436,6 @@ private fun AuthenticatedImaChatShell(
             initializer { CallsViewModel(application, CallsRepository(db, auth), uid) }
         }
     )
-    val groupCallsViewModel: GroupCallsViewModel = viewModel(
-        key = "group_calls_$uid",
-        factory = viewModelFactory {
-            initializer { GroupCallsViewModel(application, GroupCallsRepository(db, auth), uid) }
-        }
-    )
     val settingsViewModel: SettingsViewModel = viewModel(
         key = "settings_$uid",
         factory = viewModelFactory {
@@ -502,9 +492,6 @@ private fun AuthenticatedImaChatShell(
     val channelFeedback by channelViewModel.feedback.collectAsStateWithLifecycle()
     val callsFeedback by callsViewModel.feedback.collectAsStateWithLifecycle()
     val activeCallState by callsViewModel.activeCall.collectAsStateWithLifecycle()
-    val groupCallsFeedback by groupCallsViewModel.feedback.collectAsStateWithLifecycle()
-    val activeGroupCallState by groupCallsViewModel.activeGroupCall.collectAsStateWithLifecycle()
-    val allGroupCalls by groupCallsViewModel.groupCalls.collectAsStateWithLifecycle()
     val settingsFeedback by settingsViewModel.feedback.collectAsStateWithLifecycle()
     val adminFeedback by adminViewModel.feedback.collectAsStateWithLifecycle()
 
@@ -554,12 +541,6 @@ private fun AuthenticatedImaChatShell(
         callsFeedback?.let {
             snackbarHostState.showSnackbar(it)
             callsViewModel.clearFeedback()
-        }
-    }
-    LaunchedEffect(groupCallsFeedback) {
-        groupCallsFeedback?.let {
-            snackbarHostState.showSnackbar(it)
-            groupCallsViewModel.clearFeedback()
         }
     }
 
@@ -806,10 +787,6 @@ private fun AuthenticatedImaChatShell(
             blocked = blockedUids,
             following = myFollowingUids,
             followers = myFollowerUidsGlobal
-        )
-        groupCallsViewModel.syncUserContext(
-            settings = settings,
-            blocked = blockedUids
         )
     }
     val totalUnreadChats = remember(allChats, uid) {
@@ -1219,12 +1196,6 @@ private fun AuthenticatedImaChatShell(
                         onExpand = { callsViewModel.setMinimized(false) },
                         onHangUp = { callsViewModel.endCurrentCall() }
                     )
-                } else if (activeGroupCallState.phase != CallPhase.IDLE && activeGroupCallState.isMinimized) {
-                    ActiveGroupCallMiniBanner(
-                        state = activeGroupCallState,
-                        onExpand = { groupCallsViewModel.setMinimized(false) },
-                        onHangUp = { groupCallsViewModel.leaveOrEndGroupCall() }
-                    )
                 }
                 if (maintenanceConfig.enabled && isOfficialImaChat && !showAdminPanel && !isFullScreenOverlay) {
                     androidx.compose.material3.Surface(
@@ -1500,29 +1471,6 @@ private fun AuthenticatedImaChatShell(
                             val me = effectiveMyProfile ?: return@ChatDetailScreen
                             runWithMicrophonePermission {
                                 callsViewModel.startVoiceCall(me, target)
-                            }
-                        },
-                        activeGroupCall = allGroupCalls.firstOrNull { gCall ->
-                            gCall.chatId == openChatId &&
-                                (gCall.status == com.example.core.model.CallStatus.RINGING.name ||
-                                    gCall.status == com.example.core.model.CallStatus.ACCEPTED.name) &&
-                                (System.currentTimeMillis() - (gCall.updatedAt?.toDate()?.time ?: gCall.createdAt?.toDate()?.time ?: System.currentTimeMillis())) < 3_600_000L
-                        },
-                        onStartGroupVoiceCall = { room ->
-                            val me = effectiveMyProfile ?: return@ChatDetailScreen
-                            val hasOneToOne = activeCallState.phase != CallPhase.IDLE && activeCallState.phase != CallPhase.ENDED
-                            runWithMicrophonePermission {
-                                groupCallsViewModel.startGroupCall(
-                                    me = me,
-                                    chatRoom = room,
-                                    directoryProfiles = directoryProfiles,
-                                    hasOtherActiveCall = hasOneToOne
-                                )
-                            }
-                        },
-                        onJoinGroupVoiceCall = { gCall ->
-                            runWithMicrophonePermission {
-                                groupCallsViewModel.joinGroupCall(gCall)
                             }
                         }
                     )
@@ -1918,24 +1866,6 @@ private fun AuthenticatedImaChatShell(
             onToggleSpeakerQuick = { callsViewModel.toggleSpeakerQuick() },
             onSelectRoute = { route -> callsViewModel.selectAudioRoute(route) },
             onMinimize = { callsViewModel.setMinimized(true) }
-        )
-    }
-
-    if (activeGroupCallState.phase != CallPhase.IDLE && !activeGroupCallState.isMinimized) {
-        GroupCallOverlay(
-            state = activeGroupCallState,
-            currentUid = uid,
-            onAccept = {
-                runWithMicrophonePermission {
-                    groupCallsViewModel.acceptIncomingGroupCall()
-                }
-            },
-            onDecline = { groupCallsViewModel.declineIncomingGroupCall() },
-            onLeave = { groupCallsViewModel.leaveOrEndGroupCall() },
-            onToggleMute = { groupCallsViewModel.toggleMute() },
-            onToggleSpeakerQuick = { groupCallsViewModel.toggleSpeakerQuick() },
-            onSelectRoute = { route -> groupCallsViewModel.selectAudioRoute(route) },
-            onMinimize = { groupCallsViewModel.setMinimized(true) }
         )
     }
 

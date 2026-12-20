@@ -249,7 +249,7 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'chatType', 'createdBy', 'groupName', 'groupDescription', 'groupPhotoUrl',
-               'inviteCode', 'onlyAdminsCanMessage', 'onlyAdminsCanCall', 'memberUids', 'leftMemberUids',
+               'inviteCode', 'onlyAdminsCanMessage', 'memberUids', 'leftMemberUids',
                'adminUids', 'memberSummaries',
                'pinnedByUids', 'archivedByUids', 'mutedByUids', 'hiddenByUids',
                'typingUids', 'unreadCounts', 'lastMessageText', 'perUserLastMessageText',
@@ -262,7 +262,6 @@ service cloud.firestore {
              isValidOptionalString(data, 'groupPhotoUrl', 350000) &&
              isValidOptionalString(data, 'inviteCode', 32) &&
              (!('onlyAdminsCanMessage' in data) || data.onlyAdminsCanMessage == null || data.onlyAdminsCanMessage is bool) &&
-             (!('onlyAdminsCanCall' in data) || data.onlyAdminsCanCall == null || data.onlyAdminsCanCall is bool) &&
              data.memberUids is list && data.memberUids.size() <= 50 &&
              (
                data.memberUids.size() >= 1 ||
@@ -1042,7 +1041,7 @@ service cloud.firestore {
            (!isGroup || incoming().adminUids.size() >= 1) &&
            affected.hasOnly([
              'groupName', 'groupDescription', 'groupPhotoUrl', 'inviteCode',
-             'onlyAdminsCanMessage', 'onlyAdminsCanCall', 'memberUids', 'leftMemberUids',
+             'onlyAdminsCanMessage', 'memberUids', 'leftMemberUids',
              'adminUids', 'memberSummaries', 'lastMessageText',
              'perUserLastMessageText', 'lastMessageType', 'lastMessageSenderId',
              'lastMessageAt', 'unreadCounts',
@@ -1645,122 +1644,6 @@ service cloud.firestore {
                          isValidId(callId) &&
                          exists(/databases/$(database)/documents/calls/$(callId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participantUids;
-      }
-    }
-
-    function isValidGroupVoiceCall(data) {
-      return data.keys().hasAll([
-               'chatId', 'startedByUid', 'participantUids', 'joinedUids',
-               'declinedUids', 'status', 'createdAt', 'updatedAt'
-             ]) &&
-             data.keys().hasOnly([
-               'chatId', 'groupName', 'groupPhotoUrl', 'startedByUid',
-               'startedByUsername', 'startedByDisplayName', 'participantUids',
-               'joinedUids', 'declinedUids', 'memberSummaries', 'status',
-               'durationSec', 'createdAt', 'endedAt', 'updatedAt'
-             ]) &&
-             isValidId(data.chatId) &&
-             isValidOptionalString(data, 'groupName', 80) &&
-             isValidOptionalString(data, 'groupPhotoUrl', 350000) &&
-             isValidId(data.startedByUid) &&
-             isValidOptionalString(data, 'startedByUsername', 30) &&
-             isValidOptionalString(data, 'startedByDisplayName', 60) &&
-             data.participantUids is list &&
-             data.participantUids.size() >= 2 &&
-             data.participantUids.size() <= 50 &&
-             data.startedByUid in data.participantUids &&
-             data.joinedUids is list && data.joinedUids.size() <= 50 &&
-             data.declinedUids is list && data.declinedUids.size() <= 50 &&
-             (!('memberSummaries' in data) || data.memberSummaries is map) &&
-             data.status in ['RINGING', 'ACCEPTED', 'ENDED', 'MISSED', 'CANCELLED', 'REJECTED'] &&
-             (!('durationSec' in data) || data.durationSec == null || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400)) &&
-             isValidTimestamp(data.createdAt) &&
-             (!('endedAt' in data) || data.endedAt == null || isValidTimestamp(data.endedAt)) &&
-             isValidTimestamp(data.updatedAt);
-    }
-
-    function isValidGroupCallPeerSignal(data) {
-      return data.keys().hasAll(['offererUid', 'answererUid', 'participantUids', 'updatedAt']) &&
-             data.keys().hasOnly(['offererUid', 'answererUid', 'participantUids', 'offerSdp', 'answerSdp', 'updatedAt']) &&
-             isValidId(data.offererUid) &&
-             isValidId(data.answererUid) &&
-             data.offererUid != data.answererUid &&
-             data.participantUids is list && data.participantUids.size() == 2 &&
-             data.offererUid in data.participantUids &&
-             data.answererUid in data.participantUids &&
-             isValidOptionalString(data, 'offerSdp', 60000) &&
-             isValidOptionalString(data, 'answerSdp', 60000) &&
-             isValidTimestamp(data.updatedAt);
-    }
-
-    // Real-time multi-party WebRTC Group Voice Calls & Mesh Signaling
-    match /group_calls/{callId} {
-      allow get: if isSignedIn() &&
-                    isValidId(callId) &&
-                    (resource == null || request.auth.uid in existing().get('participantUids', []));
-      allow list: if isSignedIn() &&
-                     request.auth.uid in existing().get('participantUids', []);
-      allow create: if isSignedIn() &&
-                       isValidId(callId) &&
-                       isValidGroupVoiceCall(incoming()) &&
-                       incoming().startedByUid == request.auth.uid &&
-                       incoming().status == 'RINGING' &&
-                       exists(/databases/$(database)/documents/chats/$(incoming().chatId)) &&
-                       get(/databases/$(database)/documents/chats/$(incoming().chatId)).data.chatType == 'GROUP' &&
-                       request.auth.uid in get(/databases/$(database)/documents/chats/$(incoming().chatId)).data.memberUids &&
-                       (get(/databases/$(database)/documents/chats/$(incoming().chatId)).data.get('onlyAdminsCanCall', false) != true ||
-                        request.auth.uid in get(/databases/$(database)/documents/chats/$(incoming().chatId)).data.adminUids);
-      allow update: if isSignedIn() &&
-                       isValidId(callId) &&
-                       isValidGroupVoiceCall(incoming()) &&
-                       request.auth.uid in existing().participantUids &&
-                       incoming().chatId == existing().chatId &&
-                       incoming().startedByUid == existing().startedByUid &&
-                       incoming().participantUids == existing().participantUids &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'joinedUids', 'declinedUids', 'status', 'durationSec', 'endedAt', 'updatedAt'
-                       ]);
-      allow delete: if isSignedIn() &&
-                       isValidId(callId) &&
-                       request.auth.uid in existing().participantUids;
-
-      match /peers/{pairId} {
-        allow get, list: if isSignedIn() &&
-                            isValidId(callId) &&
-                            exists(/databases/$(database)/documents/group_calls/$(callId)) &&
-                            request.auth.uid in get(/databases/$(database)/documents/group_calls/$(callId)).data.participantUids;
-        allow create, update: if isSignedIn() &&
-                                 isValidId(callId) &&
-                                 isValidId(pairId) &&
-                                 isValidGroupCallPeerSignal(incoming()) &&
-                                 request.auth.uid in incoming().participantUids &&
-                                 exists(/databases/$(database)/documents/group_calls/$(callId)) &&
-                                 request.auth.uid in get(/databases/$(database)/documents/group_calls/$(callId)).data.participantUids;
-        allow delete: if isSignedIn() &&
-                         isValidId(callId) &&
-                         exists(/databases/$(database)/documents/group_calls/$(callId)) &&
-                         request.auth.uid in get(/databases/$(database)/documents/group_calls/$(callId)).data.participantUids;
-
-        match /candidates/{candidateId} {
-          allow get, list: if isSignedIn() &&
-                              isValidId(callId) &&
-                              exists(/databases/$(database)/documents/group_calls/$(callId)) &&
-                              request.auth.uid in get(/databases/$(database)/documents/group_calls/$(callId)).data.participantUids;
-          allow create: if isSignedIn() &&
-                           isValidId(callId) &&
-                           isValidId(pairId) &&
-                           isValidId(candidateId) &&
-                           isValidCallIceCandidate(incoming()) &&
-                           incoming().senderUid == request.auth.uid &&
-                           exists(/databases/$(database)/documents/group_calls/$(callId)) &&
-                           request.auth.uid in get(/databases/$(database)/documents/group_calls/$(callId)).data.participantUids;
-          allow update: if false;
-          allow delete: if isSignedIn() &&
-                           isValidId(callId) &&
-                           exists(/databases/$(database)/documents/group_calls/$(callId)) &&
-                           request.auth.uid in get(/databases/$(database)/documents/group_calls/$(callId)).data.participantUids;
-        }
       }
     }
   }
