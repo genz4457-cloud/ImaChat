@@ -13,7 +13,8 @@ enum class AppLanguage(
     DE("de", "Deutsch", "🇩🇪"),
     FR("fr", "Français", "🇫🇷"),
     ES("es", "Español", "🇪🇸"),
-    AR("ar", "العربية", "🇸🇦");
+    AR("ar", "العربية", "🇸🇦"),
+    MICE("mice", "Mice", "✨");
 
     companion object {
         fun fromCode(code: String?): AppLanguage = when {
@@ -254,14 +255,17 @@ data class AppStrings(
     val selfChatSubtitle: String,
     val editSelfChat: String,
     val selfChatNameLabel: String,
-    val resetToDefault: String
+    val resetToDefault: String,
+    val tabCalls: String = "Aramalar",
+    val catCalls: String = "Aramalar",
+    val catCallsSub: String = "Kimlerin arayabileceği, hoparlör ve ses ayarları"
 )
 
 val LocalAppLanguage = compositionLocalOf { AppLanguage.TR }
 val LocalAppStrings = compositionLocalOf { stringsForLanguage(AppLanguage.TR) }
 
 fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
-    AppLanguage.TR -> AppStrings(
+    AppLanguage.TR, AppLanguage.MICE -> AppStrings(
         tabChat = "Sohbet",
         tabStatus = "Durum",
         tabProfile = "Profil",
@@ -278,7 +282,7 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
         passwordHint = "En az 8 karakter, harf ve rakam",
         confirmPassword = "Şifre tekrarı",
         forgotPassword = "Şifremi unuttum",
-        forgotPasswordDesc = "Kayıtlı e-posta adresinizi veya kullanıcı adınızı girin. Sıfırlama bağlantısı gönderilecektir.",
+        forgotPasswordDesc = "Kayıtlı e-posta adresinizi veya kullanıcı adınızı girin. İmaChat sıfırlama bağlantısı gönderilecektir.",
         createAccount = "Hesap Oluştur",
         send = "Gönder",
         cancel = "İptal",
@@ -476,7 +480,10 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
         selfChatSubtitle = "Kendinize notlar ve mesajlar gönderin",
         editSelfChat = "Sohbet Adını ve Profili Düzenle",
         selfChatNameLabel = "Görünecek Ad",
-        resetToDefault = "Varsayılana Sıfırla"
+        resetToDefault = "Varsayılana Sıfırla",
+        tabCalls = "Aramalar",
+        catCalls = "Aramalar",
+        catCallsSub = "Kimlerin arayabileceği, hoparlör ve ses ayarları"
     )
 
     AppLanguage.EN -> AppStrings(
@@ -694,7 +701,10 @@ fun stringsForLanguage(lang: AppLanguage): AppStrings = when (lang) {
         selfChatSubtitle = "Message yourself & save personal notes",
         editSelfChat = "Edit Chat Name & Profile",
         selfChatNameLabel = "Display Name",
-        resetToDefault = "Reset to Default"
+        resetToDefault = "Reset to Default",
+        tabCalls = "Calls",
+        catCalls = "Calls",
+        catCallsSub = "Who can call, speaker and audio settings"
     )
 
     AppLanguage.KU -> AppStrings(

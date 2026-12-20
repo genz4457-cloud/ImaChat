@@ -3602,6 +3602,557 @@ test("Status question box sticker allows private responses visible only to autho
   await assertSucceeds(aliceDb.collection("statuses").doc("st_qbox_1").collection("questions").doc("q_bob_1").delete());
 });
 
+test("User can toggle hideChannelsTab in own settings; invalid types and non-owner access denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate();
+
+  const settingsRef = aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences");
+  await assertSucceeds(
+    settingsRef.set({
+      uid: ALICE_UID,
+      whoCanMessage: "EVERYONE",
+      lastSeenVisible: true,
+      onlineStatusVisible: true,
+      readReceiptsEnabled: true,
+      statusPrivacyDefault: "PUBLIC",
+      themeMode: "SYSTEM",
+      fontScale: "MEDIUM",
+      hideChannelsTab: false,
+      updatedAt: now,
+    })
+  );
+
+  // Alice can hide Channels tab on her own account
+  await assertSucceeds(
+    settingsRef.update({
+      uid: ALICE_UID,
+      hideChannelsTab: true,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Invalid non-boolean value is denied
+  await assertFails(
+    settingsRef.update({
+      uid: ALICE_UID,
+      hideChannelsTab: "yes",
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Bob cannot read or modify Alice's hideChannelsTab preference
+  const bobViewRef = bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences");
+  await assertFails(bobViewRef.get());
+  await assertFails(
+    bobViewRef.update({
+      uid: ALICE_UID,
+      hideChannelsTab: false,
+      updatedAt: pastDate(300),
+    })
+  );
+});
+
+test("Chat members can send PROFILE_SHARE messages; invalid bio length and non-members denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_prof_share").set({
+      chatType: "DIRECT",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice can share Bob's (or her own) profile card into the chat
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("chat_prof_share").collection("messages").doc("msg_prof_1").set({
+      chatId: "chat_prof_share",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Bu profile göz at!",
+      messageType: "PROFILE_SHARE",
+      sharedProfileUid: BOB_UID,
+      sharedProfileUsername: "bob_dev",
+      sharedProfileDisplayName: "Bob",
+      sharedProfilePhotoUrl: "",
+      sharedProfileBio: "Android geliştirici",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Too-long bio is denied
+  await assertFails(
+    aliceDb.collection("chats").doc("chat_prof_share").collection("messages").doc("msg_prof_bad").set({
+      chatId: "chat_prof_share",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "",
+      messageType: "PROFILE_SHARE",
+      sharedProfileUid: BOB_UID,
+      sharedProfileUsername: "bob_dev",
+      sharedProfileDisplayName: "Bob",
+      sharedProfilePhotoUrl: "",
+      sharedProfileBio: "x".repeat(301),
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-member Charlie cannot send a PROFILE_SHARE message into Alice-Bob chat
+  await assertFails(
+    charlieDb.collection("chats").doc("chat_prof_share").collection("messages").doc("msg_prof_ch").set({
+      chatId: "chat_prof_share",
+      senderId: CHARLIE_UID,
+      senderName: "Charlie",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "",
+      messageType: "PROFILE_SHARE",
+      sharedProfileUid: CHARLIE_UID,
+      sharedProfileUsername: "charlie",
+      sharedProfileDisplayName: "Charlie",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Voice calls, ICE candidates, whoCanCall, and call settings enforce strict participant isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  // Owners can save whoCanCall on public_profiles and call preferences on settings
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      username: "alice_dev",
+      usernameLower: "alice_dev",
+      displayName: "Alice",
+      privateAccount: false,
+      allowMessageWithoutFollow: true,
+      whoCanCall: "FOLLOWERS",
+      onlineNow: true,
+      followersCount: 0,
+      followingCount: 0,
+      accountFrozen: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences").set({
+      uid: ALICE_UID,
+      whoCanMessage: "EVERYONE",
+      lastSeenVisible: true,
+      onlineStatusVisible: true,
+      readReceiptsEnabled: true,
+      statusPrivacyDefault: "PUBLIC",
+      themeMode: "SYSTEM",
+      fontScale: "MEDIUM",
+      whoCanCall: "FOLLOWERS",
+      callNotifications: true,
+      callSpeakerDefault: false,
+      callNoiseSuppression: true,
+      callVibrate: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      whoCanCall: "INVALID_OPTION",
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Caller Alice creates a RINGING voice call to Bob
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").set({
+      callerUid: ALICE_UID,
+      calleeUid: BOB_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      callerUsername: "alice_dev",
+      callerDisplayName: "Alice",
+      callerPhotoUrl: "",
+      calleeUsername: "bob_dev",
+      calleeDisplayName: "Bob",
+      calleePhotoUrl: "",
+      status: "RINGING",
+      offerSdp: "",
+      answerSdp: "",
+      durationSec: 0,
+      endedByUid: "",
+      hiddenForUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Self-call, spoofing callerUid, or creating non-RINGING call must fail
+  await assertFails(
+    aliceDb.collection("calls").doc("call_self").set({
+      callerUid: ALICE_UID,
+      calleeUid: ALICE_UID,
+      participantUids: [ALICE_UID, ALICE_UID],
+      status: "RINGING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc("call_spoof").set({
+      callerUid: ALICE_UID,
+      calleeUid: BOB_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      status: "RINGING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("calls").doc("call_accepted").set({
+      callerUid: ALICE_UID,
+      calleeUid: BOB_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      status: "ACCEPTED",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Caller and callee can read/list/update; non-participant Charlie is denied
+  await assertSucceeds(aliceDb.collection("calls").doc("call_1").get());
+  await assertSucceeds(bobDb.collection("calls").doc("call_1").get());
+  await assertSucceeds(
+    bobDb.collection("calls").where("participantUids", "array-contains", BOB_UID).get()
+  );
+  await assertFails(charlieDb.collection("calls").doc("call_1").get());
+  await assertFails(
+    charlieDb.collection("calls").where("participantUids", "array-contains", BOB_UID).get()
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").update({
+      offerSdp: "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n",
+      updatedAt: pastDate(300),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").update({
+      status: "ACCEPTED",
+      answerSdp: "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\n",
+      answeredAt: pastDate(250),
+      updatedAt: pastDate(250),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc("call_1").update({
+      status: "ENDED",
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // ICE candidates: participants can add/list their own; spoofed sender or outsider blocked
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").collection("candidates").doc("cand_a1").set({
+      senderUid: ALICE_UID,
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").collection("candidates").get()
+  );
+  await assertFails(
+    bobDb.collection("calls").doc("call_1").collection("candidates").doc("cand_spoof").set({
+      senderUid: ALICE_UID,
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:2 1 udp 2122260223 192.0.2.2 50001 typ host",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc("call_1").collection("candidates").get()
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc("call_1").collection("candidates").doc("cand_c1").set({
+      senderUid: CHARLIE_UID,
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:3 1 udp 2122260223 192.0.2.3 50002 typ host",
+      createdAt: now,
+    })
+  );
+
+  // Ending & hiding from history allowed for participants
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").update({
+      status: "ENDED",
+      durationSec: 42,
+      endedByUid: BOB_UID,
+      endedAt: pastDate(150),
+      hiddenForUids: [BOB_UID],
+      updatedAt: pastDate(150),
+    })
+  );
+  await assertFails(charlieDb.collection("calls").doc("call_1").delete());
+});
+
+test("Voice calls log CALL messages in DM chat and VOICE_CALL notifications securely", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+  const dmId = `dm_${ALICE_UID}_${BOB_UID}`;
+
+  // Alice and Bob share a DM chat room
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(dmId).set({
+      chatType: "DIRECT",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      lastMessageText: "📞 Sesli arama yapılıyor...",
+      lastMessageType: "CALL",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice creates a CALL message and a regular TEXT message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(dmId).collection("messages").doc("call_c1").set({
+      chatId: dmId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Sesli arama yapılıyor...",
+      messageType: "CALL",
+      mediaName: "RINGING",
+      mediaDurationSec: 0,
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(dmId).collection("messages").doc("txt_t1").set({
+      chatId: dmId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Selam",
+      messageType: "TEXT",
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Callee Bob CAN update call status fields on Alice's CALL message
+  await assertSucceeds(
+    bobDb.collection("chats").doc(dmId).collection("messages").doc("call_c1").update({
+      text: "Sesli arama • 01:23",
+      mediaName: "ENDED",
+      mediaDurationSec: 83,
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Callee Bob CANNOT edit text of Alice's regular TEXT message
+  await assertFails(
+    bobDb.collection("chats").doc(dmId).collection("messages").doc("txt_t1").update({
+      text: "Değiştirildi",
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Caller Alice CAN create a VOICE_CALL notification for Bob
+  await assertSucceeds(
+    aliceDb.collection("notifications").doc("call_c1").set({
+      recipientUid: BOB_UID,
+      actorUid: ALICE_UID,
+      actorUsername: "alice_dev",
+      actorDisplayName: "Alice",
+      type: "VOICE_CALL",
+      title: "Alice",
+      body: "📞 Seni sesli aradı",
+      targetId: "c1",
+      read: false,
+      createdAt: now,
+    })
+  );
+
+  // Non-participant Charlie CANNOT read/create/update call message or VOICE_CALL notification
+  await assertFails(charlieDb.collection("chats").doc(dmId).collection("messages").doc("call_c1").get());
+  await assertFails(
+    charlieDb.collection("chats").doc(dmId).collection("messages").doc("call_c1").update({
+      text: "Sahte",
+      mediaName: "MISSED",
+      mediaDurationSec: 0,
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertFails(charlieDb.collection("notifications").doc("call_c1").get());
+});
+
+test("Group voice calls, mesh peers/candidates, and onlyAdminsCanCall enforce member and admin rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+
+  // Alice (admin) and Bob (regular member) are in a group chat; Charlie is outside
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("grp_call_room").set({
+      chatType: "GROUP",
+      createdBy: ALICE_UID,
+      groupName: "Ekip",
+      onlyAdminsCanMessage: false,
+      onlyAdminsCanCall: false,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Regular member Bob CAN start a group call while onlyAdminsCanCall == false
+  await assertSucceeds(
+    bobDb.collection("group_calls").doc("gc_bob_1").set({
+      chatId: "grp_call_room",
+      groupName: "Ekip",
+      groupPhotoUrl: "",
+      startedByUid: BOB_UID,
+      startedByUsername: "bob_dev",
+      startedByDisplayName: "Bob",
+      participantUids: [ALICE_UID, BOB_UID],
+      joinedUids: [BOB_UID],
+      declinedUids: [],
+      memberSummaries: {},
+      status: "RINGING",
+      durationSec: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice joins, mesh peer SDP & ICE candidate succeed for participants, fail for outsider Charlie
+  await assertSucceeds(
+    aliceDb.collection("group_calls").doc("gc_bob_1").update({
+      joinedUids: [BOB_UID, ALICE_UID],
+      status: "ACCEPTED",
+      updatedAt: pastDate(200),
+    })
+  );
+  const pairId = `${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(
+    aliceDb.collection("group_calls").doc("gc_bob_1").collection("peers").doc(pairId).set({
+      offererUid: ALICE_UID,
+      answererUid: BOB_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      offerSdp: "v=0\r\n",
+      updatedAt: pastDate(180),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("group_calls").doc("gc_bob_1").collection("peers").doc(pairId).update({
+      answerSdp: "v=0\r\n",
+      updatedAt: pastDate(160),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("group_calls").doc("gc_bob_1").collection("peers").doc(pairId).collection("candidates").doc("c1").set({
+      senderUid: BOB_UID,
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host",
+      createdAt: pastDate(150),
+    })
+  );
+  await assertFails(charlieDb.collection("group_calls").doc("gc_bob_1").get());
+  await assertFails(charlieDb.collection("group_calls").doc("gc_bob_1").collection("peers").doc(pairId).get());
+
+  // Non-admin Bob CANNOT toggle onlyAdminsCanCall; admin Alice CAN
+  await assertFails(
+    bobDb.collection("chats").doc("grp_call_room").update({
+      onlyAdminsCanCall: true,
+      updatedAt: pastDate(140),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("grp_call_room").update({
+      onlyAdminsCanCall: true,
+      updatedAt: pastDate(130),
+    })
+  );
+
+  // Now Bob CANNOT start a new group call, while admin Alice CAN
+  await assertFails(
+    bobDb.collection("group_calls").doc("gc_bob_blocked").set({
+      chatId: "grp_call_room",
+      groupName: "Ekip",
+      startedByUid: BOB_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      joinedUids: [BOB_UID],
+      declinedUids: [],
+      status: "RINGING",
+      durationSec: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("group_calls").doc("gc_admin_ok").set({
+      chatId: "grp_call_room",
+      groupName: "Ekip",
+      startedByUid: ALICE_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      joinedUids: [ALICE_UID],
+      declinedUids: [],
+      status: "RINGING",
+      durationSec: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
 
 
 

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Comment
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
@@ -35,12 +37,14 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.LocalAppStrings
+import com.example.core.model.FollowRequest
 import com.example.core.model.NotificationItem
 import com.example.core.model.NotificationType
 import com.example.core.util.DateFormatUtils
@@ -92,7 +97,11 @@ fun NotificationsScreen(
     onMarkRead: (String) -> Unit,
     onMarkAllRead: () -> Unit,
     onDeleteNotification: (String) -> Unit,
-    onDeleteNotifications: (List<String>) -> Unit
+    onDeleteNotifications: (List<String>) -> Unit,
+    incomingFollowRequests: List<FollowRequest> = emptyList(),
+    myFollowerUids: Set<String> = emptySet(),
+    onRespondToFollowRequest: (FollowRequest, Boolean, (Boolean) -> Unit) -> Unit = { _, _, cb -> cb(false) },
+    onOpenUserProfile: ((String) -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
 
@@ -101,6 +110,18 @@ fun NotificationsScreen(
             it.type != NotificationType.MESSAGE.name && it.type != NotificationType.GROUP.name
         }
     }
+    val orphanPendingRequests = remember(incomingFollowRequests, visibleNotifications) {
+        val notifiedFromUids = visibleNotifications
+            .filter { it.type == NotificationType.FOLLOW_REQUEST.name }
+            .flatMap {
+                listOfNotNull(
+                    it.actorUid.takeIf(String::isNotBlank),
+                    it.targetId.takeIf(String::isNotBlank)
+                )
+            }
+            .toSet()
+        incomingFollowRequests.filter { it.fromUid !in notifiedFromUids }
+    }
     val unreadCount = visibleNotifications.count { !it.read }
 
     var detailNotificationId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -108,6 +129,25 @@ fun NotificationsScreen(
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var pendingBulkDeleteConfirm by remember { mutableStateOf(false) }
     var pendingDeleteAllConfirm by remember { mutableStateOf(false) }
+    var respondingRequestKeys by remember { mutableStateOf(setOf<String>()) }
+    var respondedOutcomes by remember { mutableStateOf(mapOf<String, Boolean>()) }
+
+    val handleFollowRequestResponse: (FollowRequest, Boolean, String?) -> Unit = { req, accept, notifId ->
+        val reqKey = req.id.ifBlank { "${req.fromUid}_${req.toUid}" }
+        if (reqKey !in respondingRequestKeys) {
+            respondingRequestKeys = respondingRequestKeys + reqKey
+            onRespondToFollowRequest(req, accept) { ok ->
+                respondingRequestKeys = respondingRequestKeys - reqKey
+                if (ok) {
+                    respondedOutcomes = respondedOutcomes + (req.fromUid to accept)
+                    if (notifId != null) {
+                        respondedOutcomes = respondedOutcomes + (notifId to accept)
+                        onMarkRead(notifId)
+                    }
+                }
+            }
+        }
+    }
 
     val detailNotification = remember(visibleNotifications, detailNotificationId) {
         detailNotificationId?.let { id -> visibleNotifications.firstOrNull { it.id == id } }
@@ -258,7 +298,7 @@ fun NotificationsScreen(
             }
         }
     ) { innerPadding ->
-        if (visibleNotifications.isEmpty()) {
+        if (visibleNotifications.isEmpty() && orphanPendingRequests.isEmpty()) {
             EmptyStateView(
                 icon = Icons.Rounded.NotificationsNone,
                 title = strings.noNotificationsTitle,
@@ -278,6 +318,30 @@ fun NotificationsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (!selectionMode && orphanPendingRequests.isNotEmpty()) {
+                    item(key = "pending_follow_requests_header") {
+                        Text(
+                            text = "Bekleyen Takip İstekleri (${orphanPendingRequests.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimaryBlue,
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                    }
+                    items(orphanPendingRequests, key = { "pending_req_${it.id.ifBlank { it.fromUid }}" }) { req ->
+                        val reqKey = req.id.ifBlank { "${req.fromUid}_${req.toUid}" }
+                        val isBusy = reqKey in respondingRequestKeys
+                        PendingFollowRequestCard(
+                            request = req,
+                            isBusy = isBusy,
+                            onAccept = { handleFollowRequestResponse(req, true, null) },
+                            onReject = { handleFollowRequestResponse(req, false, null) },
+                            onOpenProfile = onOpenUserProfile?.let { open ->
+                                { open(req.fromUid) }
+                            }
+                        )
+                    }
+                }
                 item(key = "notifications_summary_bar") {
                     Row(
                         modifier = Modifier
@@ -313,6 +377,18 @@ fun NotificationsScreen(
                 items(visibleNotifications, key = { it.id }) { item ->
                     val visualMeta = remember(item.type) { notificationVisualMeta(item.type) }
                     val isSelected = item.id in selectedIds
+                    val pendingRequest = remember(item, incomingFollowRequests) {
+                        findPendingFollowRequest(item, incomingFollowRequests)
+                    }
+                    val reqKey = pendingRequest?.let { it.id.ifBlank { "${it.fromUid}_${it.toUid}" } }
+                    val isResponding = reqKey != null && reqKey in respondingRequestKeys
+                    val resolvedOutcome = when {
+                        item.type != NotificationType.FOLLOW_REQUEST.name || pendingRequest != null -> null
+                        item.id in respondedOutcomes -> respondedOutcomes[item.id]
+                        item.actorUid.isNotBlank() && item.actorUid in respondedOutcomes -> respondedOutcomes[item.actorUid]
+                        item.actorUid.isNotBlank() && item.actorUid in myFollowerUids -> true
+                        else -> null
+                    }
 
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -349,6 +425,7 @@ fun NotificationsScreen(
                             )
                             .testTag("notification_card_${item.id}")
                     ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -366,7 +443,17 @@ fun NotificationsScreen(
                                 Spacer(modifier = Modifier.width(4.dp))
                             }
 
-                            Box(modifier = Modifier.size(48.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .then(
+                                        if (!selectionMode && onOpenUserProfile != null && item.actorUid.isNotBlank()) {
+                                            Modifier.clickable { onOpenUserProfile(item.actorUid) }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
                                 UserAvatar(
                                     photoUrl = item.actorPhotoUrl,
                                     displayName = item.actorDisplayName.ifBlank { item.title },
@@ -485,6 +572,70 @@ fun NotificationsScreen(
                                 }
                             }
                         }
+                        if (!selectionMode && pendingRequest != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { handleFollowRequestResponse(pendingRequest, true, item.id) },
+                                    enabled = !isResponding,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PrimaryBlue,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("notification_accept_request_${item.id}")
+                                ) {
+                                    if (isResponding) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            color = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    } else {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Onayla", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { handleFollowRequestResponse(pendingRequest, false, item.id) },
+                                    enabled = !isResponding,
+                                    border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("notification_reject_request_${item.id}")
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Reddet", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        } else if (!selectionMode && resolvedOutcome != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (resolvedOutcome) Turquoise.copy(alpha = 0.14f) else ErrorRed.copy(alpha = 0.1f),
+                                modifier = Modifier.padding(start = 72.dp, end = 12.dp, bottom = 10.dp)
+                            ) {
+                                Text(
+                                    text = if (resolvedOutcome) "Takip isteği onaylandı" else "Takip isteği reddedildi",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (resolvedOutcome) Turquoise else ErrorRed,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        }
                     }
                 }
             }
@@ -492,8 +643,35 @@ fun NotificationsScreen(
     }
 
     detailNotification?.let { item ->
+        val pendingRequest = remember(item, incomingFollowRequests) {
+            findPendingFollowRequest(item, incomingFollowRequests)
+        }
+        val reqKey = pendingRequest?.let { it.id.ifBlank { "${it.fromUid}_${it.toUid}" } }
+        val isResponding = reqKey != null && reqKey in respondingRequestKeys
+        val resolvedOutcome = when {
+            item.type != NotificationType.FOLLOW_REQUEST.name || pendingRequest != null -> null
+            item.id in respondedOutcomes -> respondedOutcomes[item.id]
+            item.actorUid.isNotBlank() && item.actorUid in respondedOutcomes -> respondedOutcomes[item.actorUid]
+            item.actorUid.isNotBlank() && item.actorUid in myFollowerUids -> true
+            else -> null
+        }
         NotificationDetailSheet(
             item = item,
+            pendingFollowRequest = pendingRequest,
+            isResponding = isResponding,
+            resolvedOutcome = resolvedOutcome,
+            onAcceptRequest = pendingRequest?.let { req ->
+                { handleFollowRequestResponse(req, true, item.id) }
+            },
+            onRejectRequest = pendingRequest?.let { req ->
+                { handleFollowRequestResponse(req, false, item.id) }
+            },
+            onOpenProfile = if (onOpenUserProfile != null && item.actorUid.isNotBlank()) {
+                {
+                    detailNotificationId = null
+                    onOpenUserProfile(item.actorUid)
+                }
+            } else null,
             onDismiss = { detailNotificationId = null },
             onMarkRead = {
                 onMarkRead(item.id)
@@ -610,6 +788,11 @@ private fun notificationVisualMeta(type: String): NotificationVisualMeta {
             gradientColors = listOf(PrimaryBlue, Turquoise),
             label = "Gönderi Yorumu"
         )
+        NotificationType.VOICE_CALL.name -> NotificationVisualMeta(
+            icon = Icons.Rounded.Call,
+            gradientColors = listOf(Color(0xFF059669), Turquoise),
+            label = "Sesli Arama"
+        )
         else -> NotificationVisualMeta(
             icon = Icons.Rounded.NotificationsNone,
             gradientColors = listOf(PrimaryBlue, Turquoise),
@@ -618,10 +801,137 @@ private fun notificationVisualMeta(type: String): NotificationVisualMeta {
     }
 }
 
+private fun findPendingFollowRequest(
+    item: NotificationItem,
+    incomingFollowRequests: List<FollowRequest>
+): FollowRequest? {
+    if (item.type != NotificationType.FOLLOW_REQUEST.name) return null
+    return incomingFollowRequests.firstOrNull { req ->
+        (item.actorUid.isNotBlank() && req.fromUid == item.actorUid) ||
+            (item.targetId.isNotBlank() && req.fromUid == item.targetId)
+    }
+}
+
+@Composable
+private fun PendingFollowRequestCard(
+    request: FollowRequest,
+    isBusy: Boolean,
+    onAccept: () -> Unit,
+    onReject: () -> Unit,
+    onOpenProfile: (() -> Unit)?
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = PrimaryBlue.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.3f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pending_follow_request_card_${request.fromUid}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (onOpenProfile != null) Modifier.clickable(onClick = onOpenProfile)
+                        else Modifier
+                    )
+            ) {
+                UserAvatar(
+                    photoUrl = request.fromPhotoUrl,
+                    displayName = request.fromDisplayName.ifBlank { request.fromUsername },
+                    size = 44.dp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = request.fromDisplayName.ifBlank { request.fromUsername },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        VerifiedAccountBadge(
+                            username = request.fromUsername.takeIf { it.isNotBlank() },
+                            iconSize = 14.dp
+                        )
+                    }
+                    Text(
+                        text = "@${request.fromUsername} seni takip etmek istiyor",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onAccept,
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PrimaryBlue,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("pending_request_accept_${request.fromUid}")
+                ) {
+                    if (isBusy) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Onayla", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onReject,
+                    enabled = !isBusy,
+                    border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("pending_request_reject_${request.fromUid}")
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Reddet", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NotificationDetailSheet(
     item: NotificationItem,
+    pendingFollowRequest: FollowRequest? = null,
+    isResponding: Boolean = false,
+    resolvedOutcome: Boolean? = null,
+    onAcceptRequest: (() -> Unit)? = null,
+    onRejectRequest: (() -> Unit)? = null,
+    onOpenProfile: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onMarkRead: () -> Unit,
     onDelete: () -> Unit
@@ -756,6 +1066,83 @@ private fun NotificationDetailSheet(
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(16.dp)
                     )
+                }
+            }
+
+            if (pendingFollowRequest != null && onAcceptRequest != null && onRejectRequest != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onAcceptRequest,
+                        enabled = !isResponding,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PrimaryBlue,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("notification_detail_accept_request_button")
+                    ) {
+                        if (isResponding) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Onayla", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onRejectRequest,
+                        enabled = !isResponding,
+                        border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("notification_detail_reject_request_button")
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Reddet", fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else if (resolvedOutcome != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (resolvedOutcome) Turquoise.copy(alpha = 0.14f) else ErrorRed.copy(alpha = 0.1f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (resolvedOutcome) "Bu takip isteği onaylandı." else "Bu takip isteği reddedildi.",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (resolvedOutcome) Turquoise else ErrorRed,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            if (onOpenProfile != null) {
+                OutlinedButton(
+                    onClick = onOpenProfile,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("notification_detail_open_profile_button")
+                ) {
+                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Profili Görüntüle", fontWeight = FontWeight.SemiBold)
                 }
             }
 

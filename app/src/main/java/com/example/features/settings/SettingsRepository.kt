@@ -52,6 +52,7 @@ class SettingsRepository(
         privateAccount: Boolean? = null,
         allowMessageWithoutFollow: Boolean? = null,
         whoCanMessage: String? = null,
+        whoCanCall: String? = null,
         onlineNow: Boolean? = null
     ): Result<Unit> {
         val uid = requireUid()
@@ -63,6 +64,7 @@ class SettingsRepository(
 
             val publicUpdates = userUpdates.toMutableMap()
             if (whoCanMessage != null) publicUpdates["whoCanMessage"] = whoCanMessage
+            if (whoCanCall != null) publicUpdates["whoCanCall"] = whoCanCall
 
             val batch = db.batch()
             batch.update(db.collection("users").document(uid), userUpdates)

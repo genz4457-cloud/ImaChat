@@ -58,10 +58,14 @@ object ImaChatNotificationHelper {
     private const val UPDATE_CHANNEL_ID = "imachat_app_updates"
     private const val UPDATE_CHANNEL_NAME = "Uygulama Güncellemeleri"
     private const val UPDATE_CHANNEL_DESC = "İmaChat yeni sürüm ve güncelleme bildirimleri"
+    private const val CALL_CHANNEL_ID = "imachat_voice_calls"
+    private const val CALL_CHANNEL_NAME = "Sesli Aramalar"
+    private const val CALL_CHANNEL_DESC = "Gelen sesli arama ve cevapsız arama bildirimleri"
     private const val LEGACY_SYNC_CHANNEL_ID = "imachat_background_sync"
     private const val PREFS_NAME = "imachat_system_notif_prefs"
     private const val CHAT_PREFS_NAME = "imachat_chat_notif_prefs"
     private const val USER_NOTIF_PREFS_NAME = "imachat_user_notif_prefs"
+    private const val CALL_PREFS_NAME = "imachat_call_notif_prefs"
     private const val KEY_DELIVERED_IDS = "delivered_ids"
     private const val KEY_DELIVERED_LOG = "delivered_log"
     private const val KEY_INSTALL_ANCHOR_MS = "device_install_anchor_ms"
@@ -132,6 +136,18 @@ object ImaChatNotificationHelper {
                 }
                 manager.createNotificationChannel(updateChannel)
             }
+            if (manager.getNotificationChannel(CALL_CHANNEL_ID) == null) {
+                val callChannel = NotificationChannel(
+                    CALL_CHANNEL_ID,
+                    CALL_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = CALL_CHANNEL_DESC
+                    enableVibration(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+                manager.createNotificationChannel(callChannel)
+            }
             if (manager.getNotificationChannel(LEGACY_SYNC_CHANNEL_ID) != null) {
                 manager.deleteNotificationChannel(LEGACY_SYNC_CHANNEL_ID)
             }
@@ -179,6 +195,86 @@ object ImaChatNotificationHelper {
         if (chatId.isBlank()) return
         runCatching {
             NotificationManagerCompat.from(context).cancel(chatNotificationId(chatId))
+        }
+    }
+
+    fun callNotificationId(callId: String): Int = ("voice_call_$callId").hashCode()
+
+    fun cancelCallNotification(context: Context, callId: String) {
+        if (callId.isBlank()) return
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(callNotificationId(callId))
+        }
+    }
+
+    @Synchronized
+    fun showIncomingCallNotification(
+        context: Context,
+        callId: String,
+        callerName: String,
+        callerUsername: String = "",
+        soundEnabled: Boolean = true,
+        vibrateEnabled: Boolean = true,
+        chatId: String? = null,
+        deduplicate: Boolean = false
+    ): Boolean {
+        if (callId.isBlank() || !hasNotificationPermission(context)) return false
+        ensureChannel(context)
+        if (deduplicate) {
+            val prefs = context.getSharedPreferences(CALL_PREFS_NAME, Context.MODE_PRIVATE)
+            val key = "shown_$callId"
+            if (prefs.getBoolean(key, false)) return false
+            prefs.edit().putBoolean(key, true).apply()
+        }
+
+        val displayTitle = callerName.trim()
+            .ifBlank { callerUsername.trim().takeIf { it.isNotEmpty() }?.let { "@$it" }.orEmpty() }
+            .ifBlank { "İmaChat Kullanıcısı" }
+        val body = "Gelen sesli arama..."
+        val notifId = callNotificationId(callId)
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (!chatId.isNullOrBlank()) {
+                putExtra(EXTRA_OPEN_CHAT_ID, chatId)
+            } else {
+                putExtra(EXTRA_OPEN_NOTIFICATIONS, true)
+            }
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val largeIcon = runCatching { buildNotificationLogoBitmap(context) }.getOrNull()
+        var defaults = NotificationCompat.DEFAULT_LIGHTS
+        if (soundEnabled) defaults = defaults or NotificationCompat.DEFAULT_SOUND
+        if (vibrateEnabled) defaults = defaults or NotificationCompat.DEFAULT_VIBRATE
+
+        val builder = NotificationCompat.Builder(context, CALL_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_imachat)
+            .setContentTitle(displayTitle)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setOngoing(true)
+            .setDefaults(defaults)
+            .setTimeoutAfter(45_000L)
+            .setContentIntent(pendingIntent)
+
+        if (largeIcon != null) {
+            builder.setLargeIcon(largeIcon)
+        }
+
+        return try {
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+            true
+        } catch (_: SecurityException) {
+            false
         }
     }
 
@@ -473,6 +569,7 @@ object ImaChatNotificationHelper {
             NotificationType.STATUS_COMMENT.name -> settings.statusNotifications && settings.likeCommentNotifications
             NotificationType.POST_LIKE.name,
             NotificationType.POST_COMMENT.name -> settings.likeCommentNotifications
+            NotificationType.VOICE_CALL.name -> settings.callNotifications
             else -> true
         }
         if (!allowedBySettings) return null
@@ -489,6 +586,7 @@ object ImaChatNotificationHelper {
                 NotificationType.STATUS_COMMENT.name -> "$actorLabel durumuna yorum yaptı."
                 NotificationType.POST_LIKE.name -> "$actorLabel gönderini beğendi."
                 NotificationType.POST_COMMENT.name -> "$actorLabel gönderine yorum yaptı."
+                NotificationType.VOICE_CALL.name -> "$actorLabel seni sesli aradı."
                 else -> "Yeni bir bildirimin var."
             }
         }
@@ -674,7 +772,7 @@ object ImaChatNotificationHelper {
     }
 
     private fun buildNotificationLogoBitmap(context: Context): Bitmap? {
-        val fgBitmap = BitmapFactory.decodeResource(context.resources, R.drawable.ic_launcher_owl_fg)
+        val rawFg = BitmapFactory.decodeResource(context.resources, R.drawable.ic_launcher_owl_fg)
             ?: return BitmapFactory.decodeResource(context.resources, R.drawable.imachat_logo)
         val size = 192
         val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -692,12 +790,58 @@ object ImaChatNotificationHelper {
         }
         canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
 
-        // Inset inside the circular safe zone so Android's circular notification crop never clips the owl.
-        val inset = (size * 0.14f).toInt()
-        val destRect = Rect(inset, inset, size - inset, size - inset)
+        // Trim transparent outer margins and preserve aspect ratio inside the circular safe zone.
+        val bounds = findOpaqueBounds(rawFg)
+        val srcW = (bounds.width()).coerceAtLeast(1)
+        val srcH = (bounds.height()).coerceAtLeast(1)
+        val maxContentSize = size * 0.62f
+        val scale = minOf(maxContentSize / srcW.toFloat(), maxContentSize / srcH.toFloat())
+        val drawW = srcW * scale
+        val drawH = srcH * scale
+        val left = ((size - drawW) / 2f).toInt()
+        val top = ((size - drawH) / 2f).toInt()
+        val destRect = Rect(left, top, (left + drawW).toInt(), (top + drawH).toInt())
         val fgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(fgBitmap, null, destRect, fgPaint)
+        canvas.drawBitmap(rawFg, bounds, destRect, fgPaint)
         return output
+    }
+
+    private fun findOpaqueBounds(bitmap: Bitmap): Rect {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return Rect(0, 0, w.coerceAtLeast(1), h.coerceAtLeast(1))
+        val step = maxOf(1, minOf(w, h) / 128)
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        var minX = w
+        var minY = h
+        var maxX = -1
+        var maxY = -1
+        var y = 0
+        while (y < h) {
+            val rowOffset = y * w
+            var x = 0
+            while (x < w) {
+                val alpha = (pixels[rowOffset + x] ushr 24) and 0xFF
+                if (alpha > 20) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+                x += step
+            }
+            y += step
+        }
+        if (maxX < minX || maxY < minY) {
+            return Rect(0, 0, w, h)
+        }
+        return Rect(
+            (minX - step).coerceAtLeast(0),
+            (minY - step).coerceAtLeast(0),
+            (maxX + step + 1).coerceAtMost(w),
+            (maxY + step + 1).coerceAtMost(h)
+        )
     }
 
     private fun readPackageFirstInstallTime(context: Context): Long? {

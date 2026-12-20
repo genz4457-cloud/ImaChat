@@ -8,12 +8,15 @@ import android.content.ComponentName
 import android.content.Context
 import com.example.core.firebase.FirestoreProvider
 import com.example.core.model.BlockedUser
+import com.example.core.model.CallStatus
 import com.example.core.model.ChatRoom
+import com.example.core.model.GroupVoiceCall
 import com.example.core.model.NotificationItem
 import com.example.core.model.NotificationType
 import com.example.core.model.PublicProfile
 import com.example.core.model.SystemNotificationBroadcast
 import com.example.core.model.UserSettings
+import com.example.core.model.VoiceCall
 import com.example.core.util.ImaChatNotificationHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -131,6 +134,24 @@ class ImaChatNotificationSyncJobService : JobService() {
                     }
             }.getOrDefault(emptyList())
         }
+        val callsDeferred = async {
+            runCatching {
+                db.collection("calls")
+                    .whereArrayContains("participantUids", uid)
+                    .get()
+                    .await()
+                    .toObjects(VoiceCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.getOrDefault(emptyList())
+        }
+        val groupCallsDeferred = async {
+            runCatching {
+                db.collection("group_calls")
+                    .whereArrayContains("participantUids", uid)
+                    .get()
+                    .await()
+                    .toObjects(GroupVoiceCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.getOrDefault(emptyList())
+        }
 
         val settings = settingsDeferred.await()
         val blockedUids = blockedDeferred.await()
@@ -138,7 +159,47 @@ class ImaChatNotificationSyncJobService : JobService() {
         val chats = chatsDeferred.await()
         val notifications = userNotificationsDeferred.await()
         val broadcasts = broadcastsDeferred.await()
+        val calls = callsDeferred.await()
+        val groupCalls = groupCallsDeferred.await()
         val nowMs = System.currentTimeMillis()
+
+        if (settings.callNotifications) {
+            calls.forEach { call ->
+                if (call.id.isBlank() || call.calleeUid != uid || call.status != CallStatus.RINGING.name) return@forEach
+                if (call.callerUid in blockedUids) return@forEach
+                val createdMs = call.createdAt?.toDate()?.time ?: nowMs
+                if ((nowMs - createdMs) in -10_000L..65_000L) {
+                    val sorted = listOf(call.callerUid, call.calleeUid).sorted()
+                    ImaChatNotificationHelper.showIncomingCallNotification(
+                        context = context,
+                        callId = call.id,
+                        callerName = call.callerDisplayName,
+                        callerUsername = call.callerUsername,
+                        soundEnabled = settings.soundEnabled,
+                        vibrateEnabled = settings.callVibrate && settings.vibrateEnabled,
+                        chatId = "dm_${sorted[0]}_${sorted[1]}",
+                        deduplicate = true
+                    )
+                }
+            }
+            groupCalls.forEach { gCall ->
+                if (gCall.id.isBlank() || gCall.startedByUid == uid || gCall.status != CallStatus.RINGING.name) return@forEach
+                if (uid in gCall.joinedUids || uid in gCall.declinedUids || gCall.startedByUid in blockedUids) return@forEach
+                val createdMs = gCall.createdAt?.toDate()?.time ?: nowMs
+                if ((nowMs - createdMs) in -10_000L..65_000L) {
+                    ImaChatNotificationHelper.showIncomingCallNotification(
+                        context = context,
+                        callId = "grp_${gCall.id}",
+                        callerName = gCall.groupName.ifBlank { "Grup Araması" },
+                        callerUsername = gCall.startedByUsername.ifBlank { "grup" },
+                        soundEnabled = settings.soundEnabled,
+                        vibrateEnabled = settings.callVibrate && settings.vibrateEnabled,
+                        chatId = gCall.chatId,
+                        deduplicate = true
+                    )
+                }
+            }
+        }
 
         ImaChatNotificationHelper.dispatchIncomingChatNotifications(
             context = context,

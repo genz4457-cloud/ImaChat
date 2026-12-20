@@ -388,12 +388,23 @@ class ProfileViewModel(
         }
     }
 
-    fun respondToRequest(request: FollowRequest, accept: Boolean) {
-        val me = myPublicProfile.value ?: return
+    fun respondToRequest(request: FollowRequest, accept: Boolean, onResult: (Boolean) -> Unit = {}) {
+        val me = myPublicProfile.value
+        if (me == null) {
+            _feedback.value = "Profil bilgisi yükleniyor, tekrar deneyin."
+            onResult(false)
+            return
+        }
         viewModelScope.launch {
             repository.respondToFollowRequest(request, accept, me)
-                .onSuccess { _feedback.value = if (accept) "İstek kabul edildi." else "İstek reddedildi." }
-                .onFailure { _feedback.value = "İstek yanıtlanamadı." }
+                .onSuccess {
+                    _feedback.value = if (accept) "Takip isteği onaylandı." else "Takip isteği reddedildi."
+                    onResult(true)
+                }
+                .onFailure {
+                    _feedback.value = unwrapFirestoreMessage(it, "İstek yanıtlanamadı.")
+                    onResult(false)
+                }
         }
     }
 

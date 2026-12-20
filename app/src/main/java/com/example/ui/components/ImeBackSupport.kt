@@ -110,11 +110,13 @@ fun imeAwareModalSheetProperties(): ModalBottomSheetProperties {
 
 @Composable
 fun imeAwareDialogProperties(
-    usePlatformDefaultWidth: Boolean = true
+    usePlatformDefaultWidth: Boolean = true,
+    decorFitsSystemWindows: Boolean = true
 ): DialogProperties {
     val imeVisible = rememberIsImeVisible()
     return DialogProperties(
         dismissOnBackPress = !imeVisible,
-        usePlatformDefaultWidth = usePlatformDefaultWidth
+        usePlatformDefaultWidth = usePlatformDefaultWidth,
+        decorFitsSystemWindows = decorFitsSystemWindows
     )
 }

@@ -30,6 +30,8 @@ import com.example.core.i18n.LocalAppLanguage
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.stringsForLanguage
 import com.example.core.model.ThemeMode
+import com.example.core.util.AuthActionLinkUtils
+import com.example.core.util.AuthActionPayload
 import com.example.core.util.DataUriFetcher
 import com.example.core.util.GroupInviteUtils
 import com.example.core.util.ImaChatNotificationHelper
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
     private var pendingOpenNotifications by mutableStateOf(false)
     private var pendingGroupInviteCode by mutableStateOf<String?>(null)
     private var pendingOpenPostId by mutableStateOf<String?>(null)
+    private var pendingAuthActionPayload by mutableStateOf<AuthActionPayload?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,6 +59,7 @@ class MainActivity : ComponentActivity() {
         pendingOpenNotifications = intent?.getBooleanExtra(ImaChatNotificationHelper.EXTRA_OPEN_NOTIFICATIONS, false) == true
         pendingGroupInviteCode = GroupInviteUtils.extractInviteCode(intent?.dataString)
         pendingOpenPostId = PostShareLinkUtils.extractPostId(intent?.dataString)
+        pendingAuthActionPayload = AuthActionLinkUtils.extractPayload(intent?.dataString)
         ImaChatNotificationHelper.recordInstallTimeIfNeeded(applicationContext)
         Coil.setImageLoader(
             ImageLoader.Builder(applicationContext)
@@ -78,7 +82,7 @@ class MainActivity : ComponentActivity() {
                 AppLanguage.fromCode(appearance.languageCode)
             }
             val activeLocale = remember(activeLanguage) {
-                Locale.forLanguageTag(activeLanguage.code)
+                Locale.forLanguageTag(if (activeLanguage == AppLanguage.MICE) "tr" else activeLanguage.code)
             }
             SideEffect {
                 Locale.setDefault(activeLocale)
@@ -117,7 +121,8 @@ class MainActivity : ComponentActivity() {
                 ImaChatTheme(
                     themeMode = appearance.themeMode,
                     fontScaleOption = appearance.fontScale,
-                    isNewYearSnowTheme = isNewYearSnowTheme
+                    isNewYearSnowTheme = isNewYearSnowTheme,
+                    useMiceFont = activeLanguage == AppLanguage.MICE
                 ) {
                     ImeDismissOnBackEffect()
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -131,7 +136,9 @@ class MainActivity : ComponentActivity() {
                             pendingGroupInviteCode = pendingGroupInviteCode,
                             onConsumePendingGroupInviteCode = { pendingGroupInviteCode = null },
                             pendingOpenPostId = pendingOpenPostId,
-                            onConsumePendingOpenPostId = { pendingOpenPostId = null }
+                            onConsumePendingOpenPostId = { pendingOpenPostId = null },
+                            pendingAuthActionPayload = pendingAuthActionPayload,
+                            onConsumePendingAuthActionPayload = { pendingAuthActionPayload = null }
                         )
                         if (isNewYearSnowTheme) {
                             NewYearSnowOverlay(darkTheme = isDarkTheme)
@@ -158,6 +165,9 @@ class MainActivity : ComponentActivity() {
         }
         PostShareLinkUtils.extractPostId(intent.dataString)?.let { postId ->
             pendingOpenPostId = postId
+        }
+        AuthActionLinkUtils.extractPayload(intent.dataString)?.let { payload ->
+            pendingAuthActionPayload = payload
         }
     }
 }

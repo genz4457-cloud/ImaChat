@@ -137,6 +137,8 @@ fun ChatMessageInfoSheet(
         message.messageType == MessageType.STATUS_SHARE.name -> "📖 Paylaşılan durum"
         message.messageType == MessageType.STATUS_REPLY.name -> "💬 Durum yanıtı"
         message.messageType == MessageType.POST_SHARE.name -> "🖼️ Paylaşılan gönderi"
+        message.messageType == MessageType.PROFILE_SHARE.name -> "👤 Paylaşılan profil"
+        message.messageType == MessageType.CALL.name -> "📞 ${message.text.ifBlank { "Sesli arama" }}"
         else -> "Mesaj"
     }
 

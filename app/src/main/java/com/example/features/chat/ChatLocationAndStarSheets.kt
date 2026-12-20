@@ -912,6 +912,8 @@ fun StarredMessagesSheet(
                             msg.messageType == MessageType.STATUS_SHARE.name -> "📖 Paylaşılan durum"
                             msg.messageType == MessageType.STATUS_REPLY.name -> "💬 Durum yanıtı"
                             msg.messageType == MessageType.POST_SHARE.name -> "🖼️ Paylaşılan gönderi"
+                            msg.messageType == MessageType.PROFILE_SHARE.name -> "👤 Paylaşılan profil"
+                            msg.messageType == MessageType.CALL.name -> "📞 ${msg.text.ifBlank { "Sesli arama" }}"
                             else -> ""
                         }
                         Surface(

@@ -1,12 +1,15 @@
 package com.example.features.auth
 
 import android.util.Patterns
+import com.example.BuildConfig
 import com.example.core.firebase.OperationType
 import com.example.core.firebase.handleFirestoreError
 import com.example.core.model.FontScaleOption
 import com.example.core.model.StatusPrivacy
 import com.example.core.model.ThemeMode
+import com.example.core.model.WhoCanCall
 import com.example.core.model.WhoCanMessage
+import com.example.core.util.AuthActionLinkUtils
 import com.google.firebase.FirebaseException
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.EmailAuthProvider
@@ -346,6 +349,7 @@ class AuthRepository(
                     "privateAccount" to false,
                     "allowMessageWithoutFollow" to true,
                     "whoCanMessage" to WhoCanMessage.EVERYONE.name,
+                    "whoCanCall" to WhoCanCall.EVERYONE.name,
                     "onlineNow" to true,
                     "lastSeen" to FieldValue.serverTimestamp(),
                     "followersCount" to 0L,
@@ -360,6 +364,11 @@ class AuthRepository(
                 mapOf(
                     "uid" to uid,
                     "whoCanMessage" to WhoCanMessage.EVERYONE.name,
+                    "whoCanCall" to WhoCanCall.EVERYONE.name,
+                    "callNotifications" to true,
+                    "callSpeakerDefault" to false,
+                    "callNoiseSuppression" to true,
+                    "callVibrate" to true,
                     "lastSeenVisible" to true,
                     "onlineStatusVisible" to true,
                     "readReceiptsEnabled" to true,
@@ -640,7 +649,9 @@ class AuthRepository(
                 resolveEmailForUsername(usernameInput)
                     ?: return Result.failure(IllegalArgumentException("Bu kullanıcı adıyla eşleşen hesap bulunamadı."))
             }
-            auth.sendPasswordResetEmail(email).await()
+            auth.setLanguageCode("tr")
+            val settings = AuthActionLinkUtils.buildActionCodeSettings(BuildConfig.APPLICATION_ID)
+            auth.sendPasswordResetEmail(email, settings).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -676,7 +687,9 @@ class AuthRepository(
         val oldEmail = user.email ?: return Result.failure(IllegalStateException("Mevcut e-posta bulunamadı."))
         return try {
             user.reauthenticate(EmailAuthProvider.getCredential(oldEmail, currentPassword)).await()
-            user.verifyBeforeUpdateEmail(trimmed).await()
+            auth.setLanguageCode("tr")
+            val settings = AuthActionLinkUtils.buildActionCodeSettings(BuildConfig.APPLICATION_ID)
+            user.verifyBeforeUpdateEmail(trimmed, settings).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -688,7 +701,9 @@ class AuthRepository(
     suspend fun sendEmailVerification(): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Oturum bulunamadı."))
         return try {
-            user.sendEmailVerification().await()
+            auth.setLanguageCode("tr")
+            val settings = AuthActionLinkUtils.buildActionCodeSettings(BuildConfig.APPLICATION_ID)
+            user.sendEmailVerification(settings).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

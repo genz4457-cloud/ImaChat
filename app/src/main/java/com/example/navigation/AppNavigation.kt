@@ -2,9 +2,11 @@ package com.example.navigation
 
 import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import com.example.ui.components.ImeAwareBackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -26,10 +28,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Construction
 import androidx.compose.material.icons.rounded.DonutLarge
@@ -90,6 +94,7 @@ import com.example.core.model.ThemeMode
 import com.example.core.model.UiState
 import com.example.core.model.effectiveLastMessageText
 import com.example.core.model.safeEnum
+import com.example.core.util.AuthActionPayload
 import com.example.core.util.ImaChatNotificationHelper
 import com.example.core.util.ThemePreferences
 import com.example.features.admin.AdminControlRepository
@@ -100,6 +105,7 @@ import com.example.features.admin.SimulatedErrorScreen
 import com.example.features.auth.AccountClosureLifecycle
 import com.example.features.auth.AccountSwitcherSheet
 import com.example.features.auth.AddAccountDialogSheet
+import com.example.features.auth.AuthActionLinkDialog
 import com.example.features.auth.AuthRepository
 import com.example.features.auth.AuthScreen
 import com.example.features.auth.AuthViewModel
@@ -110,6 +116,16 @@ import com.example.features.auth.SavedAccountEntry
 import com.example.features.auth.SplashScreen
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.isOfficialVerifiedUsername
+import com.example.features.calls.ActiveCallMiniBanner
+import com.example.features.calls.ActiveGroupCallMiniBanner
+import com.example.features.calls.CallPhase
+import com.example.features.calls.CallsRepository
+import com.example.features.calls.CallsScreen
+import com.example.features.calls.CallsViewModel
+import com.example.features.calls.GroupCallOverlay
+import com.example.features.calls.GroupCallsRepository
+import com.example.features.calls.GroupCallsViewModel
+import com.example.features.calls.VoiceCallOverlay
 import com.example.features.channels.ChannelDetailScreen
 import com.example.features.channels.ChannelRepository
 import com.example.features.channels.ChannelViewModel
@@ -149,6 +165,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 private data class StatusViewerSession(
     val groups: List<StatusAuthorGroup>,
@@ -172,6 +189,11 @@ enum class MainTab(
         unselectedIcon = Icons.Outlined.DonutLarge,
         testTag = "nav_tab_status"
     ),
+    CALLS(
+        selectedIcon = Icons.Rounded.Call,
+        unselectedIcon = Icons.Outlined.Call,
+        testTag = "nav_tab_calls"
+    ),
     CHANNELS(
         selectedIcon = Icons.Rounded.Campaign,
         unselectedIcon = Icons.Outlined.Campaign,
@@ -186,6 +208,7 @@ enum class MainTab(
     fun title(strings: AppStrings): String = when (this) {
         CHAT -> strings.tabChat
         STATUS -> strings.tabStatus
+        CALLS -> strings.tabCalls
         CHANNELS -> strings.tabChannels
         PROFILE -> strings.tabProfile
     }
@@ -210,7 +233,9 @@ fun ImaChatRoot(
     pendingGroupInviteCode: String? = null,
     onConsumePendingGroupInviteCode: () -> Unit = {},
     pendingOpenPostId: String? = null,
-    onConsumePendingOpenPostId: () -> Unit = {}
+    onConsumePendingOpenPostId: () -> Unit = {},
+    pendingAuthActionPayload: AuthActionPayload? = null,
+    onConsumePendingAuthActionPayload: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val application = context.applicationContext as Application
@@ -318,6 +343,39 @@ fun ImaChatRoot(
         }
     }
 
+    pendingAuthActionPayload?.let { payload ->
+        AuthActionLinkDialog(
+            payload = payload,
+            auth = auth,
+            onEmailVerifiedOrChanged = { updatedEmail ->
+                val activeUser = auth.currentUser
+                if (activeUser != null && !updatedEmail.isNullOrBlank()) {
+                    val userRef = db.collection("users").document(activeUser.uid)
+                    val snap = userRef.get().await()
+                    val oldUsername = snap.getString("username")?.trim().orEmpty()
+                    val existingEmail = snap.getString("email")?.trim().orEmpty()
+                    if (!existingEmail.equals(updatedEmail.trim(), ignoreCase = true)) {
+                        userRef.update("email", updatedEmail.trim()).await()
+                        if (oldUsername.isNotEmpty()) {
+                            val key = oldUsername.lowercase(java.util.Locale.ROOT).replace("\u0307", "")
+                            runCatching {
+                                db.collection("usernames").document(key).update("email", updatedEmail.trim()).await()
+                            }
+                        }
+                        multiAccountManager.recordSignedInAccount(
+                            uid = activeUser.uid,
+                            email = updatedEmail.trim(),
+                            username = oldUsername,
+                            displayName = snap.getString("displayName").orEmpty(),
+                            photoUrl = snap.getString("photoUrl").orEmpty()
+                        )
+                    }
+                }
+            },
+            onDismiss = onConsumePendingAuthActionPayload
+        )
+    }
+
     AppUpdateDialog(
         state = updateUiState,
         onStartDownload = { appUpdateViewModel.startDownload(context) },
@@ -376,6 +434,18 @@ private fun AuthenticatedImaChatShell(
             initializer { ChannelViewModel(ChannelRepository(db, auth), uid) }
         }
     )
+    val callsViewModel: CallsViewModel = viewModel(
+        key = "calls_$uid",
+        factory = viewModelFactory {
+            initializer { CallsViewModel(application, CallsRepository(db, auth), uid) }
+        }
+    )
+    val groupCallsViewModel: GroupCallsViewModel = viewModel(
+        key = "group_calls_$uid",
+        factory = viewModelFactory {
+            initializer { GroupCallsViewModel(application, GroupCallsRepository(db, auth), uid) }
+        }
+    )
     val settingsViewModel: SettingsViewModel = viewModel(
         key = "settings_$uid",
         factory = viewModelFactory {
@@ -408,6 +478,7 @@ private fun AuthenticatedImaChatShell(
     val directoryProfiles by profileViewModel.directoryProfiles.collectAsStateWithLifecycle()
     val myFollowers by profileViewModel.myFollowers.collectAsStateWithLifecycle()
     val myFollowing by profileViewModel.myFollowing.collectAsStateWithLifecycle()
+    val incomingRequests by profileViewModel.incomingRequests.collectAsStateWithLifecycle()
     val outgoingRequests by profileViewModel.outgoingRequests.collectAsStateWithLifecycle()
     val blockedUsers by profileViewModel.blockedUsers.collectAsStateWithLifecycle()
     val chatsState by chatViewModel.chatsState.collectAsStateWithLifecycle()
@@ -429,6 +500,11 @@ private fun AuthenticatedImaChatShell(
     val profileFeedback by profileViewModel.feedback.collectAsStateWithLifecycle()
     val statusFeedback by statusViewModel.feedback.collectAsStateWithLifecycle()
     val channelFeedback by channelViewModel.feedback.collectAsStateWithLifecycle()
+    val callsFeedback by callsViewModel.feedback.collectAsStateWithLifecycle()
+    val activeCallState by callsViewModel.activeCall.collectAsStateWithLifecycle()
+    val groupCallsFeedback by groupCallsViewModel.feedback.collectAsStateWithLifecycle()
+    val activeGroupCallState by groupCallsViewModel.activeGroupCall.collectAsStateWithLifecycle()
+    val allGroupCalls by groupCallsViewModel.groupCalls.collectAsStateWithLifecycle()
     val settingsFeedback by settingsViewModel.feedback.collectAsStateWithLifecycle()
     val adminFeedback by adminViewModel.feedback.collectAsStateWithLifecycle()
 
@@ -472,6 +548,46 @@ private fun AuthenticatedImaChatShell(
         adminFeedback?.let {
             snackbarHostState.showSnackbar(it)
             adminViewModel.clearFeedback()
+        }
+    }
+    LaunchedEffect(callsFeedback) {
+        callsFeedback?.let {
+            snackbarHostState.showSnackbar(it)
+            callsViewModel.clearFeedback()
+        }
+    }
+    LaunchedEffect(groupCallsFeedback) {
+        groupCallsFeedback?.let {
+            snackbarHostState.showSnackbar(it)
+            groupCallsViewModel.clearFeedback()
+        }
+    }
+
+    val callUiScope = rememberCoroutineScope()
+    var pendingCallAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingCallAction
+        pendingCallAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            callUiScope.launch {
+                snackbarHostState.showSnackbar("Sesli arama için mikrofon izni gerekli.")
+            }
+        }
+    }
+    val runWithMicrophonePermission: (() -> Unit) -> Unit = { action ->
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            action()
+        } else {
+            pendingCallAction = action
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -683,6 +799,19 @@ private fun AuthenticatedImaChatShell(
         }
     }
     val myFollowingUids = remember(myFollowing) { myFollowing.map { it.targetUid }.toSet() }
+    val myFollowerUidsGlobal = remember(myFollowers) { myFollowers.map { it.followerUid }.toSet() }
+    LaunchedEffect(settings, blockedUids, myFollowingUids, myFollowerUidsGlobal) {
+        callsViewModel.syncUserContext(
+            settings = settings,
+            blocked = blockedUids,
+            following = myFollowingUids,
+            followers = myFollowerUidsGlobal
+        )
+        groupCallsViewModel.syncUserContext(
+            settings = settings,
+            blocked = blockedUids
+        )
+    }
     val totalUnreadChats = remember(allChats, uid) {
         allChats.filter { uid in it.memberUids }.sumOf { (it.unreadCounts[uid] ?: 0L).toInt() }
     }
@@ -750,6 +879,38 @@ private fun AuthenticatedImaChatShell(
                 post = post,
                 note = note,
                 onResult = { ok -> cb(ok, if (ok) null else lastError ?: "Gönderi paylaşılamadı.") },
+                onError = { err -> lastError = err }
+            )
+        }
+    }
+    val shareProfileToChatAction: (ChatRoom, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { room, profile, note, cb ->
+        val me = effectiveMyProfile
+        if (me == null) {
+            cb(false, "Profil bilgileriniz henüz yüklenmedi.")
+        } else {
+            var lastError: String? = null
+            chatViewModel.sendProfileShareMessage(
+                chatRoom = room,
+                sender = me,
+                profile = profile,
+                note = note,
+                onResult = { ok -> cb(ok, if (ok) null else lastError ?: "Profil paylaşılamadı.") },
+                onError = { err -> lastError = err }
+            )
+        }
+    }
+    val shareProfileToUserAction: (PublicProfile, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { targetUser, profile, note, cb ->
+        val me = effectiveMyProfile
+        if (me == null) {
+            cb(false, "Profil bilgileriniz henüz yüklenmedi.")
+        } else {
+            var lastError: String? = null
+            chatViewModel.sendProfileShareToUser(
+                sender = me,
+                targetProfile = targetUser,
+                profile = profile,
+                note = note,
+                onResult = { ok -> cb(ok, if (ok) null else lastError ?: "Profil paylaşılamadı.") },
                 onError = { err -> lastError = err }
             )
         }
@@ -952,6 +1113,21 @@ private fun AuthenticatedImaChatShell(
         showAdminPanel ||
         selectedSettingsCategory != null
 
+    val visibleTabs = remember(settings.hideChannelsTab) {
+        if (settings.hideChannelsTab) {
+            MainTab.entries.filter { it != MainTab.CHANNELS }
+        } else {
+            MainTab.entries
+        }
+    }
+
+    LaunchedEffect(settings.hideChannelsTab, currentTab) {
+        if (settings.hideChannelsTab && currentTab == MainTab.CHANNELS) {
+            openChannelId = null
+            currentTab = MainTab.CHAT
+        }
+    }
+
     ImeAwareBackHandler(enabled = !isFullScreenOverlay && currentTab != MainTab.CHAT) {
         currentTab = MainTab.CHAT
     }
@@ -976,7 +1152,7 @@ private fun AuthenticatedImaChatShell(
                             windowInsets = WindowInsets(0, 0, 0, 0),
                             modifier = Modifier.height(64.dp)
                         ) {
-                            MainTab.entries.forEach { tab ->
+                            visibleTabs.forEach { tab ->
                                 val selected = currentTab == tab
                                 val label = tab.title(strings)
                                 NavigationBarItem(
@@ -1037,6 +1213,19 @@ private fun AuthenticatedImaChatShell(
                 .consumeWindowInsets(outerPadding)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
+                if (activeCallState.phase != CallPhase.IDLE && activeCallState.isMinimized) {
+                    ActiveCallMiniBanner(
+                        state = activeCallState,
+                        onExpand = { callsViewModel.setMinimized(false) },
+                        onHangUp = { callsViewModel.endCurrentCall() }
+                    )
+                } else if (activeGroupCallState.phase != CallPhase.IDLE && activeGroupCallState.isMinimized) {
+                    ActiveGroupCallMiniBanner(
+                        state = activeGroupCallState,
+                        onExpand = { groupCallsViewModel.setMinimized(false) },
+                        onHangUp = { groupCallsViewModel.leaveOrEndGroupCall() }
+                    )
+                }
                 if (maintenanceConfig.enabled && isOfficialImaChat && !showAdminPanel && !isFullScreenOverlay) {
                     androidx.compose.material3.Surface(
                         color = androidx.compose.ui.graphics.Color(0xFFD97706),
@@ -1163,6 +1352,8 @@ private fun AuthenticatedImaChatShell(
                                     availableChats = allChats,
                                     onSharePostToChat = sharePostToChatAction,
                                     onSharePostToUser = sharePostToUserAction,
+                                    onShareProfileToChat = shareProfileToChatAction,
+                                    onShareProfileToUser = shareProfileToUserAction,
                                     onOpenStatusGroup = { grp ->
                                         statusViewerSession = StatusViewerSession(
                                             groups = listOf(grp),
@@ -1181,6 +1372,12 @@ private fun AuthenticatedImaChatShell(
                                             openChatId = chatId
                                             currentTab = MainTab.CHAT
                                         }
+                                    },
+                                    onCallClick = {
+                                        val me = effectiveMyProfile ?: return@OtherUserProfileScreen
+                                        runWithMicrophonePermission {
+                                            callsViewModel.startVoiceCall(me, target)
+                                        }
                                     }
                                 )
                             } else {
@@ -1197,6 +1394,8 @@ private fun AuthenticatedImaChatShell(
                         availableChats = allChats,
                         onSharePostToChat = sharePostToChatAction,
                         onSharePostToUser = sharePostToUserAction,
+                        onShareProfileToChat = shareProfileToChatAction,
+                        onShareProfileToUser = shareProfileToUserAction,
                         onStartChatWithUser = { target ->
                             val me = effectiveMyProfile ?: return@ProfileScreen
                             statusViewerSession = null
@@ -1204,6 +1403,12 @@ private fun AuthenticatedImaChatShell(
                             chatViewModel.startDirectChat(me, target) { chatId ->
                                 openChatId = chatId
                                 currentTab = MainTab.CHAT
+                            }
+                        },
+                        onCallUser = { target ->
+                            val me = effectiveMyProfile ?: return@ProfileScreen
+                            runWithMicrophonePermission {
+                                callsViewModel.startVoiceCall(me, target)
                             }
                         },
                         onChangeUsernameClick = {
@@ -1236,13 +1441,24 @@ private fun AuthenticatedImaChatShell(
                 }
 
                 showNotifications -> {
+                    val myFollowerUids = remember(myFollowers) { myFollowers.map { it.followerUid }.toSet() }
                     NotificationsScreen(
                         notifications = notifications,
+                        incomingFollowRequests = incomingRequests,
+                        myFollowerUids = myFollowerUids,
                         onBack = { showNotifications = false },
                         onMarkRead = { settingsViewModel.markNotificationRead(it) },
                         onMarkAllRead = { settingsViewModel.markAllNotificationsRead() },
                         onDeleteNotification = { settingsViewModel.deleteNotification(it) },
-                        onDeleteNotifications = { settingsViewModel.deleteNotifications(it) }
+                        onDeleteNotifications = { settingsViewModel.deleteNotifications(it) },
+                        onRespondToFollowRequest = { request, accept, onResult ->
+                            profileViewModel.respondToRequest(request, accept, onResult)
+                        },
+                        onOpenUserProfile = { targetUid ->
+                            if (targetUid.isNotBlank() && targetUid != uid) {
+                                inspectedUserUid = targetUid
+                            }
+                        }
                     )
                 }
 
@@ -1279,6 +1495,35 @@ private fun AuthenticatedImaChatShell(
                         },
                         onReport = { targetId, targetType, reason, details ->
                             profileViewModel.report(targetId, targetType, reason, details)
+                        },
+                        onStartVoiceCall = { target ->
+                            val me = effectiveMyProfile ?: return@ChatDetailScreen
+                            runWithMicrophonePermission {
+                                callsViewModel.startVoiceCall(me, target)
+                            }
+                        },
+                        activeGroupCall = allGroupCalls.firstOrNull { gCall ->
+                            gCall.chatId == openChatId &&
+                                (gCall.status == com.example.core.model.CallStatus.RINGING.name ||
+                                    gCall.status == com.example.core.model.CallStatus.ACCEPTED.name) &&
+                                (System.currentTimeMillis() - (gCall.updatedAt?.toDate()?.time ?: gCall.createdAt?.toDate()?.time ?: System.currentTimeMillis())) < 3_600_000L
+                        },
+                        onStartGroupVoiceCall = { room ->
+                            val me = effectiveMyProfile ?: return@ChatDetailScreen
+                            val hasOneToOne = activeCallState.phase != CallPhase.IDLE && activeCallState.phase != CallPhase.ENDED
+                            runWithMicrophonePermission {
+                                groupCallsViewModel.startGroupCall(
+                                    me = me,
+                                    chatRoom = room,
+                                    directoryProfiles = directoryProfiles,
+                                    hasOtherActiveCall = hasOneToOne
+                                )
+                            }
+                        },
+                        onJoinGroupVoiceCall = { gCall ->
+                            runWithMicrophonePermission {
+                                groupCallsViewModel.joinGroupCall(gCall)
+                            }
                         }
                     )
                 }
@@ -1411,22 +1656,56 @@ private fun AuthenticatedImaChatShell(
                                 }
                             )
 
-                            MainTab.CHANNELS -> ChannelsScreen(
-                                channelViewModel = channelViewModel,
-                                isOfficialImaChat = isOfficialImaChat,
-                                onOpenChannel = { chId -> openChannelId = chId }
+                            MainTab.CALLS -> CallsScreen(
+                                callsViewModel = callsViewModel,
+                                currentUid = uid,
+                                directoryProfiles = unblockedDirectory,
+                                blockedUids = blockedUids,
+                                onStartCall = { target ->
+                                    val me = effectiveMyProfile ?: return@CallsScreen
+                                    runWithMicrophonePermission {
+                                        callsViewModel.startVoiceCall(me, target)
+                                    }
+                                },
+                                onOpenUserProfile = { targetUid ->
+                                    if (targetUid.isNotBlank() && targetUid != uid) {
+                                        inspectedUserUid = targetUid
+                                    }
+                                },
+                                onOpenCallSettings = {
+                                    showSettingsMain = true
+                                    selectedSettingsCategoryName = SettingsCategory.CALLS.name
+                                }
                             )
+
+                            MainTab.CHANNELS -> {
+                                if (!settings.hideChannelsTab) {
+                                    ChannelsScreen(
+                                        channelViewModel = channelViewModel,
+                                        isOfficialImaChat = isOfficialImaChat,
+                                        onOpenChannel = { chId -> openChannelId = chId }
+                                    )
+                                }
+                            }
 
                             MainTab.PROFILE -> ProfileScreen(
                                 profileViewModel = profileViewModel,
                                 availableChats = allChats,
                                 onSharePostToChat = sharePostToChatAction,
                                 onSharePostToUser = sharePostToUserAction,
+                                onShareProfileToChat = shareProfileToChatAction,
+                                onShareProfileToUser = shareProfileToUserAction,
                                 onStartChatWithUser = { target ->
                                     val me = effectiveMyProfile ?: return@ProfileScreen
                                     chatViewModel.startDirectChat(me, target) { chatId ->
                                         openChatId = chatId
                                         currentTab = MainTab.CHAT
+                                    }
+                                },
+                                onCallUser = { target ->
+                                    val me = effectiveMyProfile ?: return@ProfileScreen
+                                    runWithMicrophonePermission {
+                                        callsViewModel.startVoiceCall(me, target)
                                     }
                                 },
                                 onChangeUsernameClick = {
@@ -1622,6 +1901,41 @@ private fun AuthenticatedImaChatShell(
                 }
             },
             onDismiss = { statusViewerSession = null }
+        )
+    }
+
+    if (activeCallState.phase != CallPhase.IDLE && !activeCallState.isMinimized) {
+        VoiceCallOverlay(
+            state = activeCallState,
+            onAccept = {
+                runWithMicrophonePermission {
+                    callsViewModel.acceptIncomingCall()
+                }
+            },
+            onReject = { callsViewModel.rejectIncomingCall() },
+            onHangUp = { callsViewModel.endCurrentCall() },
+            onToggleMute = { callsViewModel.toggleMute() },
+            onToggleSpeakerQuick = { callsViewModel.toggleSpeakerQuick() },
+            onSelectRoute = { route -> callsViewModel.selectAudioRoute(route) },
+            onMinimize = { callsViewModel.setMinimized(true) }
+        )
+    }
+
+    if (activeGroupCallState.phase != CallPhase.IDLE && !activeGroupCallState.isMinimized) {
+        GroupCallOverlay(
+            state = activeGroupCallState,
+            currentUid = uid,
+            onAccept = {
+                runWithMicrophonePermission {
+                    groupCallsViewModel.acceptIncomingGroupCall()
+                }
+            },
+            onDecline = { groupCallsViewModel.declineIncomingGroupCall() },
+            onLeave = { groupCallsViewModel.leaveOrEndGroupCall() },
+            onToggleMute = { groupCallsViewModel.toggleMute() },
+            onToggleSpeakerQuick = { groupCallsViewModel.toggleSpeakerQuick() },
+            onSelectRoute = { route -> groupCallsViewModel.selectAudioRoute(route) },
+            onMinimize = { groupCallsViewModel.setMinimized(true) }
         )
     }
 

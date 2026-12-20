@@ -33,6 +33,8 @@ object ChatPreviewHelper {
             MessageType.STATUS_SHARE -> "📖 ${msg.text.trim().ifBlank { "Durum paylaşıldı" }}"
             MessageType.STATUS_REPLY -> "💬 Duruma yanıt: ${msg.text.trim()}"
             MessageType.POST_SHARE -> "🖼️ ${msg.text.trim().ifBlank { msg.sharedPostTitle.ifBlank { "Gönderi paylaşıldı" } }}"
+            MessageType.PROFILE_SHARE -> "👤 ${msg.text.trim().ifBlank { msg.sharedProfileDisplayName.ifBlank { if (msg.sharedProfileUsername.isNotBlank()) "@${msg.sharedProfileUsername}" else "Profil paylaşıldı" } }}"
+            MessageType.CALL -> "📞 ${msg.text.trim().ifBlank { "Sesli arama" }}"
         }.take(450)
         return if (preview.trim() == DELETED_MESSAGE_PLACEHOLDER) "" else preview
     }

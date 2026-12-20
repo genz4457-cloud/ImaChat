@@ -157,6 +157,7 @@ fun ImaChatTheme(
     isNewYearSnowTheme: Boolean = remember(SpecialDayResolver.todayKey()) {
         SpecialDayResolver.isTodayNewYearSnowTheme()
     },
+    useMiceFont: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
@@ -192,7 +193,7 @@ fun ImaChatTheme(
     CompositionLocalProvider(LocalIsNewYearSnowTheme provides isNewYearSnowTheme) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = buildImaChatTypography(scaleMultiplier),
+            typography = buildImaChatTypography(scaleMultiplier, useMiceFont),
             shapes = ImaChatShapes,
             content = content
         )

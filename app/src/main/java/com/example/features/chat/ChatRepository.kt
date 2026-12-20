@@ -369,7 +369,8 @@ class ChatRepository(
         replyTo: ChatMessage? = null,
         forwardedFrom: String? = null,
         sharedStatus: StatusStory? = null,
-        sharedPost: ProfilePost? = null
+        sharedPost: ProfilePost? = null,
+        sharedProfile: PublicProfile? = null
     ): Result<String> {
         val uid = requireUid()
         if (chatRoom.chatType == ChatType.GROUP.name && uid !in chatRoom.memberUids) {
@@ -411,6 +412,8 @@ class ChatRepository(
             MessageType.STATUS_SHARE -> "📖 ${text.trim().ifBlank { "Durum paylaşıldı" }}"
             MessageType.STATUS_REPLY -> "💬 Duruma yanıt: ${text.trim()}"
             MessageType.POST_SHARE -> "🖼️ ${text.trim().ifBlank { sharedPost?.title?.ifBlank { "Gönderi paylaşıldı" } ?: "Gönderi paylaşıldı" }}"
+            MessageType.PROFILE_SHARE -> "👤 ${text.trim().ifBlank { sharedProfile?.displayName?.ifBlank { "@${sharedProfile.username}" } ?: "Profil paylaşıldı" }}"
+            MessageType.CALL -> "📞 ${text.trim().ifBlank { "Sesli arama" }}"
         }.take(450)
 
         val statusPreviewText = sharedStatus?.let { st ->
@@ -469,6 +472,11 @@ class ChatRepository(
                 "sharedPostTitle" to sharedPost?.title?.takeIf { it.isNotBlank() }?.take(140),
                 "sharedPostDescription" to sharedPost?.description?.takeIf { it.isNotBlank() }?.take(1000),
                 "sharedPostImageUrl" to sharedPost?.imageUrls?.firstOrNull()?.takeIf { it.isNotBlank() && it.length <= 350000 },
+                "sharedProfileUid" to sharedProfile?.uid?.takeIf { it.isNotBlank() }?.take(128),
+                "sharedProfileUsername" to sharedProfile?.username?.takeIf { it.isNotBlank() }?.take(60),
+                "sharedProfileDisplayName" to sharedProfile?.displayName?.ifBlank { sharedProfile.username }?.take(80),
+                "sharedProfilePhotoUrl" to sharedProfile?.photoUrl?.takeIf { it.isNotBlank() && it.length <= 350000 },
+                "sharedProfileBio" to sharedProfile?.bio?.trim()?.takeIf { it.isNotBlank() }?.take(300),
                 "reactions" to emptyMap<String, String>(),
                 "deliveredToUids" to listOf(uid),
                 "deliveredAtBy" to emptyMap<String, Any>(),
@@ -644,6 +652,45 @@ class ChatRepository(
         }
     }
 
+    suspend fun sendProfileShareToUser(
+        senderProfile: PublicProfile,
+        targetProfile: PublicProfile,
+        sharedProfile: PublicProfile,
+        note: String = ""
+    ): Result<String> {
+        val uid = requireUid()
+        val chatIdResult = if (targetProfile.uid == uid) {
+            getOrCreateSelfChat(senderProfile)
+        } else {
+            getOrCreateDirectChat(senderProfile, targetProfile)
+        }
+        val chatId = chatIdResult.getOrElse { return Result.failure(it) }
+        return try {
+            val roomSnap = db.collection("chats").document(chatId).get().await()
+            val room = roomSnap.toObject(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.let { if (it.id.isBlank()) it.copy(id = chatId) else it }
+                ?: ChatRoom(
+                    id = chatId,
+                    chatType = ChatType.DIRECT.name,
+                    createdBy = uid,
+                    memberUids = if (targetProfile.uid == uid) listOf(uid) else listOf(uid, targetProfile.uid).sorted(),
+                    adminUids = if (targetProfile.uid == uid) listOf(uid) else listOf(uid, targetProfile.uid).sorted()
+                )
+            sendMessage(
+                chatRoom = room,
+                senderProfile = senderProfile,
+                text = note.trim(),
+                messageType = MessageType.PROFILE_SHARE,
+                sharedProfile = sharedProfile
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "chats/$chatId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun sendForwardedMessageToUser(
         senderProfile: PublicProfile,
         targetProfile: PublicProfile,
@@ -699,6 +746,16 @@ class ChatRepository(
                     allowShare = true
                 )
             } else null
+            val embeddedProfile = if (resolvedType == MessageType.PROFILE_SHARE) {
+                PublicProfile(
+                    uid = original.sharedProfileUid,
+                    username = original.sharedProfileUsername,
+                    usernameLower = original.sharedProfileUsername.lowercase(),
+                    displayName = original.sharedProfileDisplayName,
+                    photoUrl = original.sharedProfilePhotoUrl,
+                    bio = original.sharedProfileBio
+                )
+            } else null
             sendMessage(
                 chatRoom = room,
                 senderProfile = senderProfile,
@@ -718,7 +775,8 @@ class ChatRepository(
                 locationActive = if (resolvedType == MessageType.LOCATION) true else null,
                 forwardedFrom = forwardedFromLabel.ifBlank { "Kullanıcı" }.take(60),
                 sharedStatus = embeddedStatus,
-                sharedPost = embeddedPost
+                sharedPost = embeddedPost,
+                sharedProfile = embeddedProfile
             )
         } catch (e: CancellationException) {
             throw e
@@ -741,6 +799,8 @@ class ChatRepository(
             MessageType.STATUS_SHARE.name -> "📖 Paylaşılan durum"
             MessageType.STATUS_REPLY.name -> "💬 Durum yanıtı"
             MessageType.POST_SHARE.name -> "🖼️ Paylaşılan gönderi"
+            MessageType.PROFILE_SHARE.name -> "👤 Paylaşılan profil"
+            MessageType.CALL.name -> "📞 ${msg.text.ifBlank { "Sesli arama" }}"
             else -> ""
         }
     }
@@ -1711,6 +1771,31 @@ class ChatRepository(
             db.document(path).update(
                 mapOf(
                     "onlyAdminsCanMessage" to onlyAdminsCanMessage,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setOnlyAdminsCanCall(
+        chatRoom: ChatRoom,
+        onlyAdminsCanCall: Boolean
+    ): Result<Unit> {
+        val path = "chats/${chatRoom.id}"
+        return try {
+            val uid = requireUid()
+            if (uid !in chatRoom.adminUids) {
+                return Result.failure(IllegalStateException("Yalnızca grup yöneticileri arama ayarını değiştirebilir."))
+            }
+            db.document(path).update(
+                mapOf(
+                    "onlyAdminsCanCall" to onlyAdminsCanCall,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

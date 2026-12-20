@@ -547,11 +547,25 @@ fun LanguagePickerSheet(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(lang.flagEmoji, style = MaterialTheme.typography.titleMedium)
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = lang.nativeName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = lang.nativeName,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontFamily = com.example.ui.theme.PlusJakartaSansFamily
+                                        ),
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (lang == AppLanguage.MICE) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "MİCE",
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFamily = com.example.ui.theme.MiceFamily
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                             if (selected) {
                                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)

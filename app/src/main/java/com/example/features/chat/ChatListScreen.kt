@@ -601,7 +601,7 @@ private fun ChatRoomRow(
                     photoUrl = photoUrl,
                     displayName = title,
                     size = 64.dp,
-                    isOnline = isOnline,
+                    isOnline = false,
                     hasUnseenStory = partnerHasUnseenStatus,
                     hasSeenStory = partnerHasSeenStatus,
                     modifier = Modifier
@@ -907,7 +907,7 @@ private fun NewDirectChatSheet(
                                     photoUrl = user.photoUrl,
                                     displayName = user.displayName,
                                     size = 44.dp,
-                                    isOnline = user.onlineNow
+                                    isOnline = false
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {

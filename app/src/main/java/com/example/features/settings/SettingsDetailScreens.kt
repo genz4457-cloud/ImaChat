@@ -70,6 +70,7 @@ import com.example.core.model.StatusPrivacy
 import com.example.core.model.ThemeMode
 import com.example.core.model.UserAccount
 import com.example.core.model.UserSettings
+import com.example.core.model.WhoCanCall
 import com.example.core.model.WhoCanMessage
 import com.example.core.model.safeEnum
 import com.example.features.update.AppUpdateViewModel
@@ -152,6 +153,10 @@ fun SettingsDetailScreen(
                     settingsViewModel = settingsViewModel,
                     onOpenArchivedChats = onOpenArchivedChats
                 )
+                SettingsCategory.CALLS -> CallsSettingsContent(
+                    settings = settings,
+                    settingsViewModel = settingsViewModel
+                )
                 SettingsCategory.SAVED -> Unit
                 SettingsCategory.SECURITY -> SecuritySettingsContent(
                     account = account,
@@ -190,7 +195,7 @@ private fun AccountSettingsContent(
     ActionRowCard("Kullanıcı Adını Değiştir", "Benzersiz kullanıcı adınızı güncelleyin") {
         showUsernameDialog = true
     }
-    ActionRowCard("E-posta Adresini Değiştir", "Yeni adres için doğrulama bağlantısı gönderilir") {
+    ActionRowCard("E-posta Adresini Değiştir", "Yeni adresinize İmaChat onay bağlantısı gönderilir") {
         showEmailDialog = true
     }
     ActionRowCard("Şifre Değiştir", "Mevcut şifrenizi doğrulayarak yeni şifre belirleyin") {
@@ -405,6 +410,25 @@ private fun PrivacySettingsContent(
         }
     }
 
+    SectionCard {
+        Text("Kimler Arayabilir?", style = MaterialTheme.typography.titleSmall)
+        Spacer(modifier = Modifier.height(8.dp))
+        val currentCall = safeEnum(settings.whoCanCall, WhoCanCall.EVERYONE)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            WhoCanCall.entries.forEach { opt ->
+                FilterChip(
+                    selected = currentCall == opt,
+                    onClick = { settingsViewModel.updateSetting("whoCanCall", opt.name) },
+                    label = { Text(opt.label, style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.testTag("privacy_who_can_call_${opt.name.lowercase()}")
+                )
+            }
+        }
+    }
+
     ToggleCard("Son Görülme", "Son görülme zamanınızı diğer kullanıcılara gösterin", settings.lastSeenVisible) {
         settingsViewModel.updateSetting("lastSeenVisible", it)
     }
@@ -529,7 +553,12 @@ private fun AppearanceSettingsContent(
                 FilterChip(
                     selected = lang == currentLanguage,
                     onClick = { settingsViewModel.setLanguage(lang.code) },
-                    label = { Text("${lang.flagEmoji} ${lang.nativeName}") }
+                    label = {
+                        Text(
+                            text = "${lang.flagEmoji} ${lang.nativeName}",
+                            fontFamily = com.example.ui.theme.PlusJakartaSansFamily
+                        )
+                    }
                 )
             }
         }
@@ -611,6 +640,14 @@ private fun AppearanceSettingsContent(
             }
         }
     }
+
+    ToggleCard(
+        title = "Kanallar Bölümünü Gizle",
+        subtitle = "Açıldığında alt menüdeki Kanallar sekmesi hesabınızda görünmez",
+        checked = settings.hideChannelsTab,
+        switchTestTag = "settings_hide_channels_switch",
+        onCheckedChange = { settingsViewModel.updateSetting("hideChannelsTab", it) }
+    )
 }
 
 @Composable
@@ -630,6 +667,82 @@ private fun ChatSettingsContent(
     }
     ActionRowCard("Arşivlenmiş Sohbetler", "Arşivlediğiniz sohbetleri görüntülemek için Sohbet sekmesine geçin") {
         onOpenArchivedChats()
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CallsSettingsContent(
+    settings: UserSettings,
+    settingsViewModel: SettingsViewModel
+) {
+    val currentWhoCanCall = safeEnum(settings.whoCanCall, WhoCanCall.EVERYONE)
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    SectionCard {
+        Text("Kimler Beni Arayabilir?", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            WhoCanCall.entries.forEach { opt ->
+                FilterChip(
+                    selected = currentWhoCanCall == opt,
+                    onClick = { settingsViewModel.updateSetting("whoCanCall", opt.name) },
+                    label = { Text(opt.label, style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.testTag("settings_who_can_call_${opt.name.lowercase()}")
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = when (currentWhoCanCall) {
+                WhoCanCall.EVERYONE -> "Engellemediğiniz tüm İmaChat kullanıcıları sizi sesli arayabilir."
+                WhoCanCall.FOLLOWERS -> "Yalnızca sizi takip eden kullanıcılar sizi sesli arayabilir."
+                WhoCanCall.NOBODY -> "Hiç kimse sizi sesli arayamaz; siz dilediğiniz kişiyi arayabilirsiniz."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    ToggleCard(
+        title = "Arama Bildirimleri",
+        subtitle = "Gelen sesli aramaları ekranda ve zil sesiyle bildir",
+        checked = settings.callNotifications,
+        switchTestTag = "settings_call_notifications_switch",
+        onCheckedChange = { settingsViewModel.updateSetting("callNotifications", it) }
+    )
+    ToggleCard(
+        title = "Varsayılan Olarak Hoparlör",
+        subtitle = "Aramalar başladığında sesi otomatik hoparlörden ver",
+        checked = settings.callSpeakerDefault,
+        switchTestTag = "settings_call_speaker_default_switch",
+        onCheckedChange = { settingsViewModel.updateSetting("callSpeakerDefault", it) }
+    )
+    ToggleCard(
+        title = "Gürültü Bastırma",
+        subtitle = "Arka plan seslerini azaltarak konuşma netliğini artır",
+        checked = settings.callNoiseSuppression,
+        switchTestTag = "settings_call_noise_suppression_switch",
+        onCheckedChange = { settingsViewModel.updateSetting("callNoiseSuppression", it) }
+    )
+    ToggleCard(
+        title = "Aramada Titreşim",
+        subtitle = "Gelen sesli aramalarda cihazı titret",
+        checked = settings.callVibrate,
+        switchTestTag = "settings_call_vibrate_switch",
+        onCheckedChange = { settingsViewModel.updateSetting("callVibrate", it) }
+    )
+
+    ActionRowCard(
+        "Mikrofon İzni",
+        "Sesli görüşmeler için mikrofon iznini yönetmek üzere dokunun"
+    ) {
+        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 }
 
@@ -919,6 +1032,7 @@ private fun ToggleCard(
     title: String,
     subtitle: String,
     checked: Boolean,
+    switchTestTag: String? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Card(
@@ -938,7 +1052,11 @@ private fun ToggleCard(
                 Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier
+            )
         }
     }
 }

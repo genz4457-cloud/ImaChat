@@ -3,6 +3,8 @@ package com.example.features.status
 import android.content.Intent
 import android.net.Uri
 import android.view.TextureView
+import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -15,25 +17,35 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -69,9 +81,11 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -91,6 +105,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +118,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -285,8 +303,28 @@ fun StatusViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = imeAwareDialogProperties(usePlatformDefaultWidth = false)
+        properties = imeAwareDialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
+            if (dialogWindow != null) {
+                dialogWindow.setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                @Suppress("DEPRECATION")
+                dialogWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+                WindowInsetsControllerCompat(dialogWindow, dialogView).apply {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = false
+                }
+            }
+        }
         ImeDismissOnBackEffect()
         val dismissScale = (1f - (verticalDismissOffsetPx / 1800f)).coerceIn(0.86f, 1f)
         BoxWithConstraints(
@@ -301,6 +339,7 @@ fun StatusViewerDialog(
         ) {
             val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
             val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            val isCompactWidth = maxWidth < 340.dp
 
             // Smooth animated transitions between stories & users
             AnimatedContent(
@@ -559,9 +598,13 @@ fun StatusViewerDialog(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)))
-                    .safeDrawingPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.68f), Color.Transparent)))
+                    .windowInsetsPadding(
+                        WindowInsets.statusBars.union(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                        )
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -692,26 +735,197 @@ fun StatusViewerDialog(
             }
 
             // Bottom Bar: Owner Insights + Inline Comment Box + Like + Comments + Share
+            val bottomInsets = WindowInsets.navigationBars
+                .union(WindowInsets.ime)
+                .union(WindowInsets.displayCutout.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            val submitInlineComment: () -> Unit = {
+                val me = myProfile
+                val clean = inlineCommentText.trim()
+                if (me != null && clean.isNotEmpty()) {
+                    statusViewModel.addComment(story, me, clean)
+                    if (story.authorUid != currentUid) {
+                        onReplyToChat(story, me, clean)
+                    }
+                    inlineCommentText = ""
+                    focusManager.clearFocus()
+                    isInlineCommentFocused = false
+                }
+            }
+            val likesCountDisplay = maxOf(story.likesCount.toInt(), likes.size)
+            val commentsCountDisplay = maxOf(story.commentsCount.toInt(), comments.size)
+            val showInlineCommentBox: @Composable (Modifier) -> Unit = { boxModifier ->
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.White.copy(alpha = 0.2f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                    modifier = boxModifier.height(48.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 14.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BasicTextField(
+                            value = inlineCommentText,
+                            onValueChange = { inlineCommentText = it.take(500) },
+                            singleLine = true,
+                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                            cursorBrush = SolidColor(Turquoise),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submitInlineComment() }),
+                            decorationBox = { inner ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (inlineCommentText.isEmpty()) {
+                                        Text(
+                                            text = if (story.authorUid == currentUid) "Not ekle..." else "Yorum yaz...",
+                                            color = Color.White.copy(alpha = 0.8f),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { isInlineCommentFocused = it.isFocused }
+                                .testTag("status_inline_comment_input")
+                        )
+                        if (inlineCommentText.isNotBlank() || isInlineCommentFocused) {
+                            IconButton(
+                                onClick = submitInlineComment,
+                                enabled = inlineCommentText.isNotBlank(),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("status_inline_comment_send_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = strings.send,
+                                    tint = if (inlineCommentText.isNotBlank()) Turquoise else Color.White.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            val showActionButtons: @Composable () -> Unit = {
+                // Like / Unlike Button
+                Surface(
+                    onClick = { myProfile?.let { statusViewModel.toggleLike(story, it) } },
+                    color = Color.White.copy(alpha = 0.2f),
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("status_like_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isLikedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = if (isLikedByMe) "Beğeniyi kaldır" else "Beğen",
+                            tint = if (isLikedByMe) Color(0xFFFF5C7C) else Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = likesCountDisplay.toString(),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                // Comments List & Reply Sheet Button
+                Surface(
+                    onClick = { showCommentsSheet = true },
+                    color = Color.White.copy(alpha = 0.2f),
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("status_comments_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                            contentDescription = strings.comments,
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = commentsCountDisplay.toString(),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                // Share Button
+                if (story.allowShare || story.authorUid == currentUid) {
+                    Surface(
+                        onClick = { showShareSheet = true },
+                        color = Color.White.copy(alpha = 0.2f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("status_share_to_chat_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Sohbette Paylaş",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.74f))))
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.56f),
+                                Color.Black.copy(alpha = 0.84f)
+                            )
+                        )
+                    )
+                    .windowInsetsPadding(bottomInsets)
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (story.authorUid == currentUid) {
+                if (story.authorUid == currentUid && !isInlineCommentFocused) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
                             onClick = { audienceSheetTab = 0 },
-                            color = Color.White.copy(alpha = 0.18f),
+                            color = Color.White.copy(alpha = 0.2f),
                             shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier.testTag("status_viewers_chip")
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("status_viewers_chip")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -719,14 +933,16 @@ fun StatusViewerDialog(
                             ) {
                                 Icon(Icons.Rounded.Visibility, contentDescription = strings.viewers, tint = Color.White, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("${maxOf(story.viewsCount.toInt(), views.size)}", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                                Text("${maxOf(story.viewsCount.toInt(), views.size)}", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                             }
                         }
                         Surface(
                             onClick = { audienceSheetTab = 1 },
-                            color = Color.White.copy(alpha = 0.18f),
+                            color = Color.White.copy(alpha = 0.2f),
                             shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier.testTag("status_likes_list_chip")
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("status_likes_list_chip")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -734,15 +950,17 @@ fun StatusViewerDialog(
                             ) {
                                 Icon(Icons.Rounded.Favorite, contentDescription = "Beğenenler", tint = Color(0xFFFF5C7C), modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("${maxOf(story.likesCount.toInt(), likes.size)} beğeni", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                                Text("$likesCountDisplay beğeni", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                             }
                         }
                         if (hasQuestionBox) {
                             Surface(
                                 onClick = { showQuestionResponsesSheet = true },
-                                color = PrimaryBlue.copy(alpha = 0.72f),
+                                color = PrimaryBlue.copy(alpha = 0.78f),
                                 shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier.testTag("status_question_responses_chip")
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .testTag("status_question_responses_chip")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -750,155 +968,41 @@ fun StatusViewerDialog(
                                 ) {
                                     Icon(Icons.Rounded.QuestionAnswer, contentDescription = "Soru Yanıtları", tint = Color.White, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(5.dp))
-                                    Text("${questionResponses.size} yanıt", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                                    Text("${questionResponses.size} yanıt", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                                 }
                             }
                         }
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Direct Comment / Reply Input Bar
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = Color.White.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    ) {
+                when {
+                    isInlineCommentFocused || inlineCommentText.isNotEmpty() -> {
                         Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(start = 14.dp, end = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            BasicTextField(
-                                value = inlineCommentText,
-                                onValueChange = { inlineCommentText = it.take(500) },
-                                singleLine = true,
-                                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                                cursorBrush = SolidColor(Turquoise),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                keyboardActions = KeyboardActions(
-                                    onSend = {
-                                        val me = myProfile
-                                        val clean = inlineCommentText.trim()
-                                        if (me != null && clean.isNotEmpty()) {
-                                            statusViewModel.addComment(story, me, clean)
-                                            if (story.authorUid != currentUid) {
-                                                onReplyToChat(story, me, clean)
-                                            }
-                                            inlineCommentText = ""
-                                            focusManager.clearFocus()
-                                            isInlineCommentFocused = false
-                                        }
-                                    }
-                                ),
-                                decorationBox = { inner ->
-                                    Box(contentAlignment = Alignment.CenterStart) {
-                                        if (inlineCommentText.isEmpty()) {
-                                            Text(
-                                                text = if (story.authorUid == currentUid) "Durumuna not/yorum ekle..." else "Yorum yaz...",
-                                                color = Color.White.copy(alpha = 0.72f),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        inner()
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .onFocusChanged { isInlineCommentFocused = it.isFocused }
-                                    .testTag("status_inline_comment_input")
-                            )
-                            if (inlineCommentText.isNotBlank()) {
-                                IconButton(
-                                    onClick = {
-                                        val me = myProfile
-                                        val clean = inlineCommentText.trim()
-                                        if (me != null && clean.isNotEmpty()) {
-                                            statusViewModel.addComment(story, me, clean)
-                                            if (story.authorUid != currentUid) {
-                                                onReplyToChat(story, me, clean)
-                                            }
-                                            inlineCommentText = ""
-                                            focusManager.clearFocus()
-                                            isInlineCommentFocused = false
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .testTag("status_inline_comment_send_button")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = strings.send, tint = Turquoise, modifier = Modifier.size(18.dp))
-                                }
-                            }
+                            showInlineCommentBox(Modifier.weight(1f))
                         }
                     }
-
-                    // Like / Unlike Button
-                    Surface(
-                        onClick = { myProfile?.let { statusViewModel.toggleLike(story, it) } },
-                        color = Color.White.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(22.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("status_like_button")
-                    ) {
+                    isCompactWidth -> {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                         ) {
-                            Icon(
-                                imageVector = if (isLikedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = if (isLikedByMe) "Beğeniyi kaldır" else "Beğen",
-                                tint = if (isLikedByMe) Color(0xFFFF5C7C) else Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("${maxOf(story.likesCount.toInt(), likes.size)}", color = Color.White)
+                            showActionButtons()
                         }
+                        showInlineCommentBox(Modifier.fillMaxWidth())
                     }
-
-                    // Comments List & Reply Sheet Button
-                    Surface(
-                        onClick = { showCommentsSheet = true },
-                        color = Color.White.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(22.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("status_comments_button")
-                    ) {
+                    else -> {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = strings.comments, tint = Color.White, modifier = Modifier.size(19.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("${maxOf(story.commentsCount.toInt(), comments.size)}", color = Color.White)
-                        }
-                    }
-
-                    // Share Button
-                    if (story.allowShare || story.authorUid == currentUid) {
-                        Surface(
-                            onClick = { showShareSheet = true },
-                            color = Color.White.copy(alpha = 0.18f),
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("status_share_to_chat_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Sohbette Paylaş", tint = Color.White, modifier = Modifier.size(20.dp))
-                            }
+                            showInlineCommentBox(Modifier.weight(1f))
+                            showActionButtons()
                         }
                     }
                 }
@@ -975,14 +1079,16 @@ fun StatusViewerDialog(
         val commentsListState = rememberLazyListState()
         ModalBottomSheet(
             onDismissRequest = { showCommentsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            contentWindowInsets = { WindowInsets(0) },
             properties = imeAwareModalSheetProperties()
         ) {
             ImeDismissOnBackEffect()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .imePadding()
-                    .padding(16.dp)
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Text("${strings.comments} (${comments.size})", style = MaterialTheme.typography.titleLarge)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -1007,7 +1113,9 @@ fun StatusViewerDialog(
                     LazyColumn(
                         state = commentsListState,
                         modifier = Modifier
-                            .heightIn(max = 240.dp)
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .heightIn(max = 280.dp)
                             .lazyListScrollbar(commentsListState),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {

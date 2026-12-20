@@ -31,6 +31,12 @@ fun extractCopyableMessageText(message: ChatMessage): String {
                 .filter { it.isNotEmpty() }
                 .joinToString("\n")
         }
+        MessageType.PROFILE_SHARE.name -> {
+            val handle = message.sharedProfileUsername.trim().takeIf { it.isNotEmpty() }?.let { "@$it" }.orEmpty()
+            listOf(message.sharedProfileDisplayName.trim(), handle, message.sharedProfileBio.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString("\n")
+        }
         MessageType.FILE.name -> message.mediaName.trim()
         else -> ""
     }

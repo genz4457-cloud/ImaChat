@@ -103,6 +103,12 @@ class SettingsViewModel(
                         whoCanMessage = valueStr
                     )
                 }
+                "whoCanCall" -> {
+                    val valueStr = (value as? String) ?: "EVERYONE"
+                    settingsRepository.updatePrivacySyncOnProfile(
+                        whoCanCall = valueStr
+                    )
+                }
             }
         }
     }
@@ -190,7 +196,7 @@ class SettingsViewModel(
             authRepository.requestEmailChange(currentPass, newEmail)
                 .onSuccess {
                     _isBusy.value = false
-                    _feedback.value = "Doğrulama bağlantısı yeni e-posta adresinize gönderildi."
+                    _feedback.value = "İmaChat doğrulama bağlantısı yeni e-posta adresinize gönderildi."
                     onDone()
                 }
                 .onFailure {
@@ -206,7 +212,7 @@ class SettingsViewModel(
             authRepository.sendEmailVerification()
                 .onSuccess {
                     _isBusy.value = false
-                    _feedback.value = "Doğrulama e-postası gönderildi."
+                    _feedback.value = "İmaChat doğrulama e-postası gönderildi."
                 }
                 .onFailure {
                     _isBusy.value = false

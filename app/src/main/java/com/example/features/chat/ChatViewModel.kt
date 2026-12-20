@@ -345,6 +345,62 @@ class ChatViewModel(
         }
     }
 
+    fun sendProfileShareMessage(
+        chatRoom: ChatRoom,
+        sender: PublicProfile,
+        profile: PublicProfile,
+        note: String = "",
+        onResult: (Boolean) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = chatRepository.sendMessage(
+                chatRoom = chatRoom,
+                senderProfile = sender,
+                text = note.trim(),
+                messageType = MessageType.PROFILE_SHARE,
+                sharedProfile = profile
+            )
+            result.onSuccess {
+                _actionFeedback.value = "Profil sohbette paylaşıldı."
+                onResult(true)
+            }.onFailure {
+                val msg = unwrapFirestoreMessage(it, "Profil paylaşılamadı.")
+                _actionFeedback.value = msg
+                onError(msg)
+                onResult(false)
+            }
+        }
+    }
+
+    fun sendProfileShareToUser(
+        sender: PublicProfile,
+        targetProfile: PublicProfile,
+        profile: PublicProfile,
+        note: String = "",
+        onResult: (Boolean) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = chatRepository.sendProfileShareToUser(
+                senderProfile = sender,
+                targetProfile = targetProfile,
+                sharedProfile = profile,
+                note = note
+            )
+            result.onSuccess {
+                val label = targetProfile.username.ifBlank { targetProfile.displayName }.ifBlank { "kullanıcı" }
+                _actionFeedback.value = "Profil @$label ile paylaşıldı."
+                onResult(true)
+            }.onFailure {
+                val msg = unwrapFirestoreMessage(it, "Profil paylaşılamadı.")
+                _actionFeedback.value = msg
+                onError(msg)
+                onResult(false)
+            }
+        }
+    }
+
     fun sendStatusReplyMessage(
         sender: PublicProfile,
         story: StatusStory,
@@ -409,6 +465,16 @@ class ChatViewModel(
                         allowShare = true
                     )
                 } else null
+                val embeddedProfile = if (resolvedType == MessageType.PROFILE_SHARE) {
+                    PublicProfile(
+                        uid = original.sharedProfileUid,
+                        username = original.sharedProfileUsername,
+                        usernameLower = original.sharedProfileUsername.lowercase(),
+                        displayName = original.sharedProfileDisplayName,
+                        photoUrl = original.sharedProfilePhotoUrl,
+                        bio = original.sharedProfileBio
+                    )
+                } else null
                 val result = chatRepository.sendMessage(
                     chatRoom = targetRoom,
                     senderProfile = sender,
@@ -428,7 +494,8 @@ class ChatViewModel(
                     locationActive = if (resolvedType == MessageType.LOCATION) true else null,
                     forwardedFrom = resolveForwardedFromLabel(original),
                     sharedStatus = embeddedStatus,
-                    sharedPost = embeddedPost
+                    sharedPost = embeddedPost,
+                    sharedProfile = embeddedProfile
                 )
                 result.onFailure {
                     allSucceeded = false
@@ -836,6 +903,20 @@ class ChatViewModel(
                     }
                 }
                 .onFailure { _actionFeedback.value = it.message ?: "Grup mesaj ayarı güncellenemedi." }
+        }
+    }
+
+    fun setOnlyAdminsCanCall(chatRoom: ChatRoom, onlyAdmins: Boolean) {
+        viewModelScope.launch {
+            chatRepository.setOnlyAdminsCanCall(chatRoom, onlyAdmins)
+                .onSuccess {
+                    _actionFeedback.value = if (onlyAdmins) {
+                        "Yalnızca yöneticiler grup araması başlatabilir."
+                    } else {
+                        "Tüm üyeler grup araması başlatabilir."
+                    }
+                }
+                .onFailure { _actionFeedback.value = it.message ?: "Grup arama ayarı güncellenemedi." }
         }
     }
 

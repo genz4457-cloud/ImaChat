@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SettingsSuggest
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -63,6 +65,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -84,6 +87,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -132,6 +136,7 @@ import com.example.ui.components.imeAwareDialogProperties
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.components.verticalScrollbar
+import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
@@ -147,7 +152,10 @@ fun ProfileScreen(
     availableChats: List<ChatRoom> = emptyList(),
     onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onShareProfileToChat: (ChatRoom, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onShareProfileToUser: (PublicProfile, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onStartChatWithUser: (PublicProfile) -> Unit,
+    onCallUser: ((PublicProfile) -> Unit)? = null,
     onChangeUsernameClick: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAdminPanel: (() -> Unit)? = null,
@@ -179,6 +187,9 @@ fun ProfileScreen(
     var draftPostImages by remember { mutableStateOf<List<String>>(emptyList()) }
     var editingPost by remember { mutableStateOf<ProfilePost?>(null) }
     var showOwnEnlargedPhoto by rememberSaveable { mutableStateOf(false) }
+    var showOwnProfileShareSheet by remember { mutableStateOf(false) }
+    var ownProfileShareTargetKey by remember { mutableStateOf<String?>(null) }
+    var ownProfileShareError by remember { mutableStateOf<String?>(null) }
 
     val postGalleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 6)
@@ -228,12 +239,15 @@ fun ProfileScreen(
                         availableChats = availableChats,
                         onSharePostToChat = onSharePostToChat,
                         onSharePostToUser = onSharePostToUser,
+                        onShareProfileToChat = onShareProfileToChat,
+                        onShareProfileToUser = onShareProfileToUser,
                         onInspectUserProfile = { nextUid -> inspectedUserUid = nextUid },
                         onBack = { inspectedUserUid = null },
                         onMessageClick = {
                             inspectedUserUid = null
                             onStartChatWithUser(target)
-                        }
+                        },
+                        onCallClick = onCallUser?.let { cb -> { cb(target) } }
                     )
                 } else {
                     UserNotFoundProfileScreen(onBack = { inspectedUserUid = null })
@@ -581,15 +595,34 @@ fun ProfileScreen(
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
-                        Button(
-                            onClick = { subScreen = ProfileSubScreen.EDIT },
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.editProfile)
+                            Button(
+                                onClick = { subScreen = ProfileSubScreen.EDIT },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.editProfile, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    ownProfileShareError = null
+                                    showOwnProfileShareSheet = true
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_share_button")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Paylaş", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                         if (onOpenAdminPanel != null && isOfficialVerifiedUsername(account.username)) {
                             Spacer(modifier = Modifier.height(12.dp))
@@ -720,6 +753,65 @@ fun ProfileScreen(
                 }
             }
         )
+    }
+
+    if (showOwnProfileShareSheet) {
+        val ownAccount = (accountState as? UiState.Success)?.data
+        if (ownAccount != null) {
+            val ownPublic = remember(ownAccount) {
+                PublicProfile(
+                    uid = ownAccount.uid.ifBlank { profileViewModel.currentUserId },
+                    username = ownAccount.username,
+                    usernameLower = ownAccount.username.lowercase(),
+                    displayName = ownAccount.displayName.ifBlank { ownAccount.username },
+                    bio = ownAccount.bio,
+                    photoUrl = ownAccount.photoUrl,
+                    coverUrl = ownAccount.coverUrl,
+                    website = ownAccount.website,
+                    privateAccount = ownAccount.privateAccount,
+                    allowMessageWithoutFollow = ownAccount.allowMessageWithoutFollow,
+                    onlineNow = ownAccount.onlineNow
+                )
+            }
+            ProfileShareSheet(
+                profile = ownPublic,
+                currentUserId = profileViewModel.currentUserId,
+                chats = availableChats,
+                directoryProfiles = directory,
+                sendingTargetKey = ownProfileShareTargetKey,
+                errorMessage = ownProfileShareError,
+                onShareToChat = { room, note ->
+                    ownProfileShareError = null
+                    ownProfileShareTargetKey = "chat_${room.id}"
+                    onShareProfileToChat(room, ownPublic, note) { ok, err ->
+                        ownProfileShareTargetKey = null
+                        if (ok) {
+                            showOwnProfileShareSheet = false
+                        } else {
+                            ownProfileShareError = err ?: "Profil paylaşılamadı."
+                        }
+                    }
+                },
+                onShareToUser = { user, note ->
+                    ownProfileShareError = null
+                    ownProfileShareTargetKey = "user_${user.uid}"
+                    onShareProfileToUser(user, ownPublic, note) { ok, err ->
+                        ownProfileShareTargetKey = null
+                        if (ok) {
+                            showOwnProfileShareSheet = false
+                        } else {
+                            ownProfileShareError = err ?: "Profil paylaşılamadı."
+                        }
+                    }
+                },
+                onDismiss = {
+                    if (ownProfileShareTargetKey == null) {
+                        ownProfileShareError = null
+                        showOwnProfileShareSheet = false
+                    }
+                }
+            )
+        }
     }
 
     if (showOwnerRequestsSheet) {
@@ -1480,10 +1572,13 @@ fun OtherUserProfileScreen(
     availableChats: List<ChatRoom> = emptyList(),
     onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onShareProfileToChat: (ChatRoom, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onShareProfileToUser: (PublicProfile, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onOpenStatusGroup: ((StatusAuthorGroup) -> Unit)? = null,
     onInspectUserProfile: (String) -> Unit = {},
     onBack: () -> Unit,
-    onMessageClick: () -> Unit
+    onMessageClick: () -> Unit,
+    onCallClick: (() -> Unit)? = null
 ) {
     if (target.accountFrozen) {
         UserNotFoundProfileScreen(onBack = onBack)
@@ -1498,6 +1593,14 @@ fun OtherUserProfileScreen(
         .collectAsStateWithLifecycle(emptyList())
     val targetFollowing by profileViewModel.observeOtherFollowing(target.uid)
         .collectAsStateWithLifecycle(emptyList())
+    val incomingRequests by profileViewModel.incomingRequests.collectAsStateWithLifecycle()
+    val pendingIncomingRequest = remember(incomingRequests, target.uid) {
+        incomingRequests.firstOrNull { it.fromUid == target.uid }
+    }
+    var isRespondingToIncomingRequest by remember(target.uid) { mutableStateOf(false) }
+    LaunchedEffect(pendingIncomingRequest?.id) {
+        isRespondingToIncomingRequest = false
+    }
 
     val activeDirectoryUids = remember(directory) {
         directory.filter { !it.accountFrozen }.map { it.uid }.toSet()
@@ -1523,6 +1626,9 @@ fun OtherUserProfileScreen(
     var followListSheetTab by remember { mutableIntStateOf(0) }
     var showOtherEnlargedPhoto by rememberSaveable { mutableStateOf(false) }
     var showOtherAvatarMenu by remember { mutableStateOf(false) }
+    var showOtherProfileShareSheet by remember { mutableStateOf(false) }
+    var otherProfileShareTargetKey by remember { mutableStateOf<String?>(null) }
+    var otherProfileShareError by remember { mutableStateOf<String?>(null) }
 
     val openFollowListsSheet: (Int) -> Unit = { initialTab ->
         when {
@@ -1555,6 +1661,15 @@ fun OtherUserProfileScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            otherProfileShareError = null
+                            showOtherProfileShareSheet = true
+                        },
+                        modifier = Modifier.testTag("other_profile_share_button")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Profili Paylaş")
+                    }
                     IconButton(onClick = { profileViewModel.blockUser(target); onBack() }) {
                         Icon(Icons.Rounded.Block, contentDescription = strings.block)
                     }
@@ -1724,6 +1839,116 @@ fun OtherUserProfileScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
+                if (pendingIncomingRequest != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = PrimaryBlue.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.3f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                            .testTag("other_profile_incoming_request_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(PrimaryBlue.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PersonAdd,
+                                        contentDescription = null,
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${target.displayName.ifBlank { "@${target.username}" }} seni takip etmek istiyor",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Takip isteğini onaylayabilir veya reddedebilirsin.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        if (!isRespondingToIncomingRequest) {
+                                            isRespondingToIncomingRequest = true
+                                            profileViewModel.respondToRequest(pendingIncomingRequest, true) { ok ->
+                                                if (!ok) isRespondingToIncomingRequest = false
+                                            }
+                                        }
+                                    },
+                                    enabled = !isRespondingToIncomingRequest,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PrimaryBlue,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("other_profile_accept_request_button")
+                                ) {
+                                    if (isRespondingToIncomingRequest) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            color = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    } else {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Onayla", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (!isRespondingToIncomingRequest) {
+                                            isRespondingToIncomingRequest = true
+                                            profileViewModel.respondToRequest(pendingIncomingRequest, false) { ok ->
+                                                if (!ok) isRespondingToIncomingRequest = false
+                                            }
+                                        }
+                                    },
+                                    enabled = !isRespondingToIncomingRequest,
+                                    border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("other_profile_reject_request_button")
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Reddet", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {
@@ -1754,6 +1979,26 @@ fun OtherUserProfileScreen(
                         Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(strings.sendMessage)
+                    }
+                    if (onCallClick != null) {
+                        Surface(
+                            onClick = onCallClick,
+                            shape = RoundedCornerShape(14.dp),
+                            color = Turquoise.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, Turquoise.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("other_profile_call_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Call,
+                                    contentDescription = "Sesli Ara",
+                                    tint = Turquoise,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1818,6 +2063,47 @@ fun OtherUserProfileScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showReportDialog = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showOtherProfileShareSheet) {
+        ProfileShareSheet(
+            profile = target,
+            currentUserId = profileViewModel.currentUserId,
+            chats = availableChats,
+            directoryProfiles = directory,
+            sendingTargetKey = otherProfileShareTargetKey,
+            errorMessage = otherProfileShareError,
+            onShareToChat = { room, note ->
+                otherProfileShareError = null
+                otherProfileShareTargetKey = "chat_${room.id}"
+                onShareProfileToChat(room, target, note) { ok, err ->
+                    otherProfileShareTargetKey = null
+                    if (ok) {
+                        showOtherProfileShareSheet = false
+                    } else {
+                        otherProfileShareError = err ?: "Profil paylaşılamadı."
+                    }
+                }
+            },
+            onShareToUser = { user, note ->
+                otherProfileShareError = null
+                otherProfileShareTargetKey = "user_${user.uid}"
+                onShareProfileToUser(user, target, note) { ok, err ->
+                    otherProfileShareTargetKey = null
+                    if (ok) {
+                        showOtherProfileShareSheet = false
+                    } else {
+                        otherProfileShareError = err ?: "Profil paylaşılamadı."
+                    }
+                }
+            },
+            onDismiss = {
+                if (otherProfileShareTargetKey == null) {
+                    otherProfileShareError = null
+                    showOtherProfileShareSheet = false
+                }
             }
         )
     }

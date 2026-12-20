@@ -28,6 +28,23 @@ enum class WhoCanMessage(val label: String) {
     NOBODY("Hiç Kimse")
 }
 
+enum class WhoCanCall(val label: String) {
+    EVERYONE("Herkes"),
+    FOLLOWERS("Yalnızca Takipçiler"),
+    NOBODY("Hiç Kimse")
+}
+
+enum class CallStatus {
+    RINGING, ACCEPTED, REJECTED, ENDED, MISSED, BUSY, CANCELLED
+}
+
+enum class AudioRouteOption(val label: String) {
+    EARPIECE("Ahize"),
+    SPEAKER("Hoparlör"),
+    WIRED_HEADSET("Kulaklık"),
+    BLUETOOTH("Bluetooth")
+}
+
 enum class StatusPrivacy(val label: String) {
     PUBLIC("Herkes"),
     FOLLOWERS("Takipçilerim"),
@@ -39,7 +56,7 @@ enum class ChatType {
 }
 
 enum class MessageType {
-    TEXT, IMAGE, VIDEO, AUDIO, FILE, POLL, LOCATION, GIF, STATUS_SHARE, STATUS_REPLY, POST_SHARE
+    TEXT, IMAGE, VIDEO, AUDIO, FILE, POLL, LOCATION, GIF, STATUS_SHARE, STATUS_REPLY, POST_SHARE, PROFILE_SHARE, CALL
 }
 
 enum class StatusType {
@@ -59,7 +76,7 @@ enum class FollowRequestStatus {
 }
 
 enum class NotificationType {
-    MESSAGE, GROUP, FOLLOW_REQUEST, NEW_FOLLOWER, STATUS_LIKE, STATUS_COMMENT, POST_LIKE, POST_COMMENT
+    MESSAGE, GROUP, FOLLOW_REQUEST, NEW_FOLLOWER, STATUS_LIKE, STATUS_COMMENT, POST_LIKE, POST_COMMENT, VOICE_CALL
 }
 
 inline fun <reified T : Enum<T>> safeEnum(raw: String?, default: T): T {
@@ -109,6 +126,7 @@ data class PublicProfile(
     val privateAccount: Boolean = false,
     val allowMessageWithoutFollow: Boolean = true,
     val whoCanMessage: String = WhoCanMessage.EVERYONE.name,
+    val whoCanCall: String = WhoCanCall.EVERYONE.name,
     val onlineNow: Boolean = false,
     val lastSeen: Timestamp? = null,
     val followersCount: Long = 0L,
@@ -143,6 +161,12 @@ data class UserSettings(
     val enterToSend: Boolean = false,
     val autoDownloadMedia: Boolean = true,
     val chatBackupEnabled: Boolean = false,
+    val hideChannelsTab: Boolean = false,
+    val whoCanCall: String = WhoCanCall.EVERYONE.name,
+    val callNotifications: Boolean = true,
+    val callSpeakerDefault: Boolean = false,
+    val callNoiseSuppression: Boolean = true,
+    val callVibrate: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -198,6 +222,7 @@ data class ChatRoom(
     val groupPhotoUrl: String = "",
     val inviteCode: String = "",
     val onlyAdminsCanMessage: Boolean = false,
+    val onlyAdminsCanCall: Boolean = false,
     val memberUids: List<String> = emptyList(),
     val leftMemberUids: List<String> = emptyList(),
     val adminUids: List<String> = emptyList(),
@@ -286,6 +311,11 @@ data class ChatMessage(
     val sharedPostTitle: String = "",
     val sharedPostDescription: String = "",
     val sharedPostImageUrl: String = "",
+    val sharedProfileUid: String = "",
+    val sharedProfileUsername: String = "",
+    val sharedProfileDisplayName: String = "",
+    val sharedProfilePhotoUrl: String = "",
+    val sharedProfileBio: String = "",
     val reactions: Map<String, String> = emptyMap(),
     val deliveredToUids: List<String> = emptyList(),
     val deliveredAtBy: Map<String, Timestamp?> = emptyMap(),
@@ -676,3 +706,73 @@ data class UserModerationRecord(
     val updatedByUsername: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class VoiceCall(
+    @DocumentId val id: String = "",
+    val callerUid: String = "",
+    val calleeUid: String = "",
+    val participantUids: List<String> = emptyList(),
+    val callerUsername: String = "",
+    val callerDisplayName: String = "",
+    val callerPhotoUrl: String = "",
+    val calleeUsername: String = "",
+    val calleeDisplayName: String = "",
+    val calleePhotoUrl: String = "",
+    val status: String = CallStatus.RINGING.name,
+    val offerSdp: String = "",
+    val answerSdp: String = "",
+    val durationSec: Long = 0L,
+    val endedByUid: String = "",
+    val hiddenForUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val answeredAt: Timestamp? = null,
+    val endedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallIceCandidate(
+    @DocumentId val id: String = "",
+    val senderUid: String = "",
+    val sdpMid: String = "",
+    val sdpMLineIndex: Int = 0,
+    val candidate: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupVoiceCall(
+    @DocumentId val id: String = "",
+    val chatId: String = "",
+    val groupName: String = "",
+    val groupPhotoUrl: String = "",
+    val startedByUid: String = "",
+    val startedByUsername: String = "",
+    val startedByDisplayName: String = "",
+    val participantUids: List<String> = emptyList(),
+    val joinedUids: List<String> = emptyList(),
+    val declinedUids: List<String> = emptyList(),
+    val memberSummaries: Map<String, Map<String, Any?>> = emptyMap(),
+    val status: String = CallStatus.RINGING.name,
+    val durationSec: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val endedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupCallPeerSignal(
+    @DocumentId val id: String = "",
+    val offererUid: String = "",
+    val answererUid: String = "",
+    val participantUids: List<String> = emptyList(),
+    val offerSdp: String = "",
+    val answerSdp: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
