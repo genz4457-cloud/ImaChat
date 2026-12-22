@@ -124,6 +124,7 @@ import com.example.core.model.UiState
 import com.example.core.model.UserAccount
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.core.util.MediaUtils
+import com.example.core.util.ProfileLinksUtils
 import com.example.core.util.ProfilePhotoUtils
 import com.example.features.status.StatusAuthorGroup
 import kotlinx.coroutines.Dispatchers
@@ -158,6 +159,7 @@ fun ProfileScreen(
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onShareProfileToChat: (ChatRoom, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onShareProfileToUser: (PublicProfile, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onAddPostToStory: ((ProfilePost) -> Unit)? = null,
     onStartChatWithUser: (PublicProfile) -> Unit,
     onCallUser: ((PublicProfile) -> Unit)? = null,
     onChangeUsernameClick: () -> Unit,
@@ -245,6 +247,7 @@ fun ProfileScreen(
                         onSharePostToUser = onSharePostToUser,
                         onShareProfileToChat = onShareProfileToChat,
                         onShareProfileToUser = onShareProfileToUser,
+                        onAddPostToStory = onAddPostToStory,
                         onInspectUserProfile = { nextUid -> inspectedUserUid = nextUid },
                         onBack = { inspectedUserUid = null },
                         onMessageClick = {
@@ -566,20 +569,8 @@ fun ProfileScreen(
                         }
 
                         if (account.website.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            val websiteContext = LocalContext.current
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                AssistChip(
-                                    onClick = {
-                                        ChatLinkUtils.openUrlInBrowser(websiteContext, account.website)
-                                    },
-                                    label = { Text(account.website) },
-                                    leadingIcon = { Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                )
-                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            ProfileLinksSection(rawWebsite = account.website)
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
@@ -696,6 +687,7 @@ fun ProfileScreen(
                         directoryProfiles = directory,
                         onSharePostToChat = onSharePostToChat,
                         onSharePostToUser = onSharePostToUser,
+                        onAddPostToStory = onAddPostToStory,
                         onInspectUserProfile = { targetUid -> inspectedUserUid = targetUid },
                         onAddPostClick = {
                             postGalleryLauncher.launch(
@@ -720,6 +712,7 @@ fun ProfileScreen(
         PostComposerSheet(
             initialImages = draftPostImages,
             editingPost = editingPost,
+            candidateProfiles = directory.filter { it.uid != profileViewModel.currentUserId && !it.accountFrozen },
             onDismiss = {
                 showPostComposer = false
                 editingPost = null
@@ -944,7 +937,11 @@ private fun EditProfileScreen(
 
     var displayName by remember { mutableStateOf(account.displayName) }
     var bio by remember { mutableStateOf(account.bio) }
-    var website by remember { mutableStateOf(account.website) }
+    var profileLinks by remember(account.uid, account.website) {
+        mutableStateOf(ProfileLinksUtils.parseLinks(account.website))
+    }
+    var draftLinkLabel by remember { mutableStateOf("") }
+    var draftLinkUrl by remember { mutableStateOf("") }
     var privateAccount by remember { mutableStateOf(account.privateAccount) }
     var profilePhotos by remember(account.uid, account.photoUrl, account.photoUrls) {
         mutableStateOf(ProfilePhotoUtils.normalizeProfilePhotos(account.photoUrl, account.photoUrls))
@@ -1013,7 +1010,20 @@ private fun EditProfileScreen(
                 title = { Text(strings.editProfile) },
                 actions = {
                     TextButton(onClick = {
-                        onSave(displayName, bio, website, privateAccount, mainPhotoUrl, profilePhotos, newCoverUrl)
+                        val pendingUrl = ProfileLinksUtils.normalizeOpenUrl(draftLinkUrl)
+                        val finalLinks = if (
+                            pendingUrl != null &&
+                            profileLinks.none { it.url.equals(pendingUrl, ignoreCase = true) }
+                        ) {
+                            profileLinks + com.example.core.util.ProfileLinkItem(
+                                label = draftLinkLabel.trim().take(24),
+                                url = pendingUrl
+                            )
+                        } else {
+                            profileLinks
+                        }
+                        val serializedWebsite = ProfileLinksUtils.serializeLinks(finalLinks)
+                        onSave(displayName, bio, serializedWebsite, privateAccount, mainPhotoUrl, profilePhotos, newCoverUrl)
                     }) {
                         Text(strings.save, color = PrimaryBlue, fontWeight = FontWeight.Bold)
                     }
@@ -1344,12 +1354,13 @@ private fun EditProfileScreen(
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Default),
                 modifier = Modifier.fillMaxWidth()
             )
-            OutlinedTextField(
-                value = website,
-                onValueChange = { website = it },
-                label = { Text("Web sitesi") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+            ProfileLinksEditorSection(
+                links = profileLinks,
+                draftLabel = draftLinkLabel,
+                draftUrl = draftLinkUrl,
+                onDraftLabelChange = { draftLinkLabel = it },
+                onDraftUrlChange = { draftLinkUrl = it },
+                onLinksChange = { profileLinks = it }
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1588,6 +1599,7 @@ fun OtherUserProfileScreen(
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onShareProfileToChat: (ChatRoom, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onShareProfileToUser: (PublicProfile, PublicProfile, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onAddPostToStory: ((ProfilePost) -> Unit)? = null,
     onOpenStatusGroup: ((StatusAuthorGroup) -> Unit)? = null,
     onInspectUserProfile: (String) -> Unit = {},
     onBack: () -> Unit,
@@ -1626,8 +1638,9 @@ fun OtherUserProfileScreen(
         if (directory.isEmpty()) targetFollowing else targetFollowing.filter { it.targetUid in activeDirectoryUids }
     }
 
+    val isTargetOfficialAccount = isOfficialVerifiedUsername(target.username)
     val canViewPosts = !target.privateAccount || isFollowing
-    val canInspectFollowLists = !target.privateAccount && isFollowing
+    val canInspectFollowLists = !isTargetOfficialAccount && !target.privateAccount && isFollowing
     val targetPosts by profileViewModel.observePostsForUser(
         targetUid = target.uid,
         targetPrivate = target.privateAccount,
@@ -1646,6 +1659,9 @@ fun OtherUserProfileScreen(
 
     val openFollowListsSheet: (Int) -> Unit = { initialTab ->
         when {
+            isTargetOfficialAccount -> profileViewModel.showFeedback(
+                "@imachat resmi hesabının takipçi ve takip edilen bilgileri yalnızca hesap sahibi tarafından görüntülenebilir."
+            )
             target.privateAccount -> profileViewModel.showFeedback(
                 "Gizli hesapların takipçi ve takip edilen listesi görüntülenemez."
             )
@@ -1829,6 +1845,10 @@ fun OtherUserProfileScreen(
                     )
                     Text(text = linkedBio, style = MaterialTheme.typography.bodyLarge)
                 }
+                if (target.website.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    ProfileLinksSection(rawWebsite = target.website)
+                }
                 Spacer(modifier = Modifier.height(12.dp))
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -1836,27 +1856,51 @@ fun OtherUserProfileScreen(
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        StatColumn(
-                            count = if (canInspectFollowLists) visibleTargetFollowers.size else target.followersCount.toInt(),
-                            label = strings.followers,
-                            onClick = { openFollowListsSheet(0) }
-                        )
-                        StatColumn(
-                            count = if (canInspectFollowLists) visibleTargetFollowing.size else target.followingCount.toInt(),
-                            label = strings.following,
-                            onClick = { openFollowListsSheet(1) }
-                        )
-                        StatColumn(
-                            count = mutualFollowersCount,
-                            label = "Ortak",
-                            onClick = { openFollowListsSheet(0) }
-                        )
+                    if (isTargetOfficialAccount) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = PrimaryBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Takipçi ve takip edilen sayıları yalnızca @imachat tarafından görülebilir",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            StatColumn(
+                                count = if (canInspectFollowLists) visibleTargetFollowers.size else target.followersCount.toInt(),
+                                label = strings.followers,
+                                onClick = { openFollowListsSheet(0) }
+                            )
+                            StatColumn(
+                                count = if (canInspectFollowLists) visibleTargetFollowing.size else target.followingCount.toInt(),
+                                label = strings.following,
+                                onClick = { openFollowListsSheet(1) }
+                            )
+                            StatColumn(
+                                count = mutualFollowersCount,
+                                label = "Ortak",
+                                onClick = { openFollowListsSheet(0) }
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
@@ -2034,6 +2078,7 @@ fun OtherUserProfileScreen(
                 directoryProfiles = directory,
                 onSharePostToChat = onSharePostToChat,
                 onSharePostToUser = onSharePostToUser,
+                onAddPostToStory = onAddPostToStory,
                 onInspectUserProfile = onInspectUserProfile,
                 onAddPostClick = {},
                 onEditPost = {},

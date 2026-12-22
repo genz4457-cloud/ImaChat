@@ -96,7 +96,10 @@ import com.example.core.model.effectiveLastMessageText
 import com.example.core.model.safeEnum
 import com.example.core.util.AuthActionPayload
 import com.example.core.util.ImaChatNotificationHelper
+import com.example.core.util.LocalAppearanceState
+import com.example.core.util.MentionAndPresenceUtils
 import com.example.core.util.ThemePreferences
+import kotlinx.coroutines.delay
 import com.example.features.admin.AdminControlRepository
 import com.example.features.admin.AdminControlViewModel
 import com.example.features.admin.ImaChatAdminScreen
@@ -494,6 +497,7 @@ private fun AuthenticatedImaChatShell(
     val myReports by adminViewModel.myReports.collectAsStateWithLifecycle()
     val adminBusy by adminViewModel.isBusy.collectAsStateWithLifecycle()
     var pendingQuestionReplyToShare by remember { mutableStateOf<com.example.core.model.StatusQuestionResponse?>(null) }
+    var pendingSharedPostToStory by remember { mutableStateOf<ProfilePost?>(null) }
     val isDeletingAccount by settingsViewModel.isDeletingAccount.collectAsStateWithLifecycle()
     val needsDeleteReauth by settingsViewModel.needsDeleteReauth.collectAsStateWithLifecycle()
     val settingsBusy by settingsViewModel.isBusy.collectAsStateWithLifecycle()
@@ -782,12 +786,55 @@ private fun AuthenticatedImaChatShell(
         }
     }
 
+    val appearanceState by themePreferences.appearanceFlow.collectAsStateWithLifecycle(
+        initialValue = LocalAppearanceState()
+    )
     val currentOpenChatId by rememberUpdatedState(openChatId)
     val currentShowNotifications by rememberUpdatedState(showNotifications)
     val currentIsAppInForeground by rememberUpdatedState(isAppInForeground)
     val currentBlockedUids by rememberUpdatedState(blockedUids)
     val currentDirectory by rememberUpdatedState(directoryProfiles)
     val currentSettings by rememberUpdatedState(settings)
+    val currentMentionEveryoneEnabled by rememberUpdatedState(appearanceState.mentionEveryoneNotifications)
+    val myAccountForPresence = (myAccountState as? UiState.Success)?.data
+    val myUsernameForMentions = myPublicProfile?.username
+        ?.takeIf { it.isNotBlank() }
+        ?: myAccountForPresence?.username.orEmpty()
+    val currentUsernameForMentions by rememberUpdatedState(myUsernameForMentions)
+
+    LaunchedEffect(uid, myUsernameForMentions) {
+        if (uid.isNotBlank() && myUsernameForMentions.isNotBlank()) {
+            ImaChatNotificationHelper.setCachedUsername(context, uid, myUsernameForMentions)
+        }
+    }
+
+    LaunchedEffect(appearanceState.mentionEveryoneNotifications) {
+        ImaChatNotificationHelper.setMentionEveryoneEnabled(
+            context,
+            appearanceState.mentionEveryoneNotifications
+        )
+    }
+
+    LaunchedEffect(uid, isAppInForeground, settings.onlineStatusVisible) {
+        if (uid.isBlank()) return@LaunchedEffect
+        if (isAppInForeground && settings.onlineStatusVisible) {
+            settingsViewModel.updatePresence(true)
+            while (true) {
+                delay(60_000L)
+                settingsViewModel.updatePresence(true)
+            }
+        } else {
+            settingsViewModel.updatePresence(false)
+        }
+    }
+
+    DisposableEffect(uid) {
+        onDispose {
+            if (uid.isNotBlank()) {
+                settingsViewModel.updatePresence(false)
+            }
+        }
+    }
 
     LaunchedEffect(uid, chatViewModel) {
         chatViewModel.chatsState.collect { state ->
@@ -802,6 +849,8 @@ private fun AuthenticatedImaChatShell(
                 isAppInForeground = currentIsAppInForeground,
                 msgNotificationsEnabled = currentSettings.msgNotifications,
                 groupNotificationsEnabled = currentSettings.groupNotifications,
+                mentionEveryoneEnabled = currentMentionEveryoneEnabled,
+                currentUsername = currentUsernameForMentions,
                 soundEnabled = currentSettings.soundEnabled,
                 vibrateEnabled = currentSettings.vibrateEnabled,
                 sessionStartMs = chatSessionStartMs
@@ -947,6 +996,19 @@ private fun AuthenticatedImaChatShell(
                 onError = { err -> lastError = err }
             )
         }
+    }
+    val addPostToStoryAction: (ProfilePost) -> Unit = { post ->
+        statusViewerSession = null
+        inspectedUserUid = null
+        inspectedOwnProfileFromStatus = false
+        openChatId = null
+        openChannelId = null
+        showNotifications = false
+        showSettingsMain = false
+        showAdminPanel = false
+        selectedSettingsCategoryName = null
+        pendingSharedPostToStory = post
+        currentTab = MainTab.STATUS
     }
 
     val activeProfileByUid = remember(directoryProfiles, effectiveMyProfile) {
@@ -1389,6 +1451,7 @@ private fun AuthenticatedImaChatShell(
                                     onSharePostToUser = sharePostToUserAction,
                                     onShareProfileToChat = shareProfileToChatAction,
                                     onShareProfileToUser = shareProfileToUserAction,
+                                    onAddPostToStory = addPostToStoryAction,
                                     onOpenStatusGroup = { grp ->
                                         statusViewerSession = StatusViewerSession(
                                             groups = listOf(grp),
@@ -1431,6 +1494,7 @@ private fun AuthenticatedImaChatShell(
                         onSharePostToUser = sharePostToUserAction,
                         onShareProfileToChat = shareProfileToChatAction,
                         onShareProfileToUser = shareProfileToUserAction,
+                        onAddPostToStory = addPostToStoryAction,
                         onStartChatWithUser = { target ->
                             val me = effectiveMyProfile ?: return@ProfileScreen
                             statusViewerSession = null
@@ -1583,6 +1647,7 @@ private fun AuthenticatedImaChatShell(
                         availableChats = allChats,
                         onSharePostToChat = sharePostToChatAction,
                         onSharePostToUser = sharePostToUserAction,
+                        onAddPostToStory = addPostToStoryAction,
                         onOpenUserProfile = { targetUid ->
                             if (targetUid != uid) {
                                 inspectedUserUid = targetUid
@@ -1685,6 +1750,8 @@ private fun AuthenticatedImaChatShell(
                                 directoryProfiles = unblockedDirectory,
                                 pendingQuestionReply = pendingQuestionReplyToShare,
                                 onConsumePendingQuestionReply = { pendingQuestionReplyToShare = null },
+                                pendingSharedPost = pendingSharedPostToStory,
+                                onConsumePendingSharedPost = { pendingSharedPostToStory = null },
                                 onOpenStatusViewer = { groups, authorUid, startStoryIdx ->
                                     statusViewerSession = StatusViewerSession(
                                         groups = groups,
@@ -1693,7 +1760,20 @@ private fun AuthenticatedImaChatShell(
                                         pausedForProfile = false
                                     )
                                 },
-                                onComposerVisibilityChanged = { isStatusComposerOpen = it }
+                                onComposerVisibilityChanged = { isStatusComposerOpen = it },
+                                onStatusPublished = { story ->
+                                    val me = effectiveMyProfile ?: return@StatusScreen
+                                    val tagged = MentionAndPresenceUtils.resolveTaggedProfilesFromStatus(
+                                        explicitTaggedUids = emptySet(),
+                                        textContent = story.textContent,
+                                        overlays = story.overlays,
+                                        authorUid = uid,
+                                        candidates = directoryProfiles
+                                    )
+                                    if (tagged.isNotEmpty()) {
+                                        chatViewModel.sendStatusTagMessages(me, tagged, story)
+                                    }
+                                }
                             )
 
                             MainTab.CALLS -> CallsScreen(
@@ -1741,6 +1821,7 @@ private fun AuthenticatedImaChatShell(
                                 onSharePostToUser = sharePostToUserAction,
                                 onShareProfileToChat = shareProfileToChatAction,
                                 onShareProfileToUser = shareProfileToUserAction,
+                                onAddPostToStory = addPostToStoryAction,
                                 onStartChatWithUser = { target ->
                                     val me = effectiveMyProfile ?: return@ProfileScreen
                                     chatViewModel.startDirectChat(me, target) { chatId ->

@@ -7,7 +7,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -29,7 +28,6 @@ import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalAppLanguage
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.stringsForLanguage
-import com.example.core.model.ThemeMode
 import com.example.core.util.AuthActionLinkUtils
 import com.example.core.util.AuthActionPayload
 import com.example.core.util.DataUriFetcher
@@ -42,7 +40,6 @@ import com.example.core.util.ThemePreferences
 import com.example.navigation.ImaChatRoot
 import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.theme.ImaChatTheme
-import com.example.ui.theme.NewYearSnowOverlay
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -113,11 +110,6 @@ class MainActivity : ComponentActivity() {
                 val isNewYearSnowTheme = remember(todayKey) {
                     SpecialDayResolver.isTodayNewYearSnowTheme()
                 }
-                val isDarkTheme = when (appearance.themeMode) {
-                    ThemeMode.LIGHT -> false
-                    ThemeMode.DARK -> true
-                    ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                }
                 ImaChatTheme(
                     themeMode = appearance.themeMode,
                     fontScaleOption = appearance.fontScale,
@@ -140,9 +132,6 @@ class MainActivity : ComponentActivity() {
                             pendingAuthActionPayload = pendingAuthActionPayload,
                             onConsumePendingAuthActionPayload = { pendingAuthActionPayload = null }
                         )
-                        if (isNewYearSnowTheme) {
-                            NewYearSnowOverlay(darkTheme = isDarkTheme)
-                        }
                     }
                 }
             }

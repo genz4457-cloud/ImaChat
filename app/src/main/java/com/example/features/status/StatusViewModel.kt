@@ -289,6 +289,7 @@ class StatusViewModel(
         questionReplyOffsetY: Double = -0.06,
         questionReplyScale: Double = 1.0,
         allowShare: Boolean = true,
+        onPublished: (StatusStory) -> Unit = {},
         onSuccess: () -> Unit
     ) {
         val hasPoll = pollQuestion.isNotBlank() && pollOptions.count { it.isNotBlank() } >= 2
@@ -330,7 +331,24 @@ class StatusViewModel(
                     questionReplyOffsetY = questionReplyOffsetY,
                     questionReplyScale = questionReplyScale,
                     allowShare = allowShare
-                ).onSuccess {
+                ).onSuccess { createdId ->
+                    val publishedStory = StatusStory(
+                        id = createdId,
+                        authorUid = author.uid,
+                        authorUsername = author.username,
+                        authorDisplayName = author.displayName,
+                        authorPhotoUrl = author.photoUrl,
+                        statusType = StatusType.TEXT.name,
+                        textContent = text.trim().take(1000),
+                        textColorHex = textColorHex,
+                        backgroundColorHex = backgroundColorHex,
+                        overlays = overlays,
+                        pollQuestion = pollQuestion,
+                        musicTitle = music?.title.orEmpty(),
+                        allowShare = allowShare,
+                        privacy = privacy.name
+                    )
+                    onPublished(publishedStory)
                     _feedback.value = "Durum paylaşıldı."
                     onSuccess()
                 }.onFailure {
@@ -378,6 +396,7 @@ class StatusViewModel(
         questionReplyOffsetY: Double = -0.06,
         questionReplyScale: Double = 1.0,
         allowShare: Boolean = true,
+        onPublished: (StatusStory) -> Unit = {},
         onSuccess: () -> Unit
     ) {
         if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isEmpty()) {
@@ -414,7 +433,25 @@ class StatusViewModel(
                     questionReplyOffsetY = questionReplyOffsetY,
                     questionReplyScale = questionReplyScale,
                     allowShare = allowShare
-                ).onSuccess {
+                ).onSuccess { createdId ->
+                    val publishedStory = StatusStory(
+                        id = createdId,
+                        authorUid = author.uid,
+                        authorUsername = author.username,
+                        authorDisplayName = author.displayName,
+                        authorPhotoUrl = author.photoUrl,
+                        statusType = type.name,
+                        textContent = caption.trim().take(1000),
+                        mediaUrl = mediaUrl,
+                        textColorHex = textColorHex,
+                        backgroundColorHex = backgroundColorHex,
+                        overlays = overlays,
+                        pollQuestion = pollQuestion,
+                        musicTitle = music?.title.orEmpty(),
+                        allowShare = allowShare,
+                        privacy = privacy.name
+                    )
+                    onPublished(publishedStory)
                     _feedback.value = "Durum paylaşıldı."
                     onSuccess()
                 }.onFailure {

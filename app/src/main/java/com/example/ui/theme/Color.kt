@@ -45,7 +45,7 @@ val ErrorRed = Color(0xFFE53935)
 val ErrorRedDark = Color(0xFFFF7575)
 val WarningAmber = Color(0xFFF59E0B)
 
-// New Year Theme Palette (Dec 31 & Jan 1)
+// New Year Theme Palette (Dec 30 - Jan 2)
 val SnowIcePrimaryLight = Color(0xFF146C43) // Festive Pine Green
 val SnowIcePrimaryDark = Color(0xFF34D399) // Crisp Winter Emerald
 val SnowIceContainerLight = Color(0xFFD6F0E3)

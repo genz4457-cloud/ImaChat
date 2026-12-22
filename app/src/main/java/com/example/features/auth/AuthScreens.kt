@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -86,6 +87,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalAppStrings
+import com.example.core.util.SpecialDayKind
+import com.example.core.util.SpecialDayResolver
+import com.example.features.chat.rememberTodaySpecialDayKey
 import com.example.ui.components.GradientIconBadge
 import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.components.LanguagePickerSheet
@@ -93,6 +97,8 @@ import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
 import com.example.ui.components.imeAwareDialogProperties
 import com.example.ui.components.verticalScrollbar
+import com.example.ui.theme.LocalIsNewYearSnowTheme
+import com.example.ui.theme.NewYearSnowOverlay
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
@@ -144,6 +150,7 @@ fun SplashScreen(onFinished: () -> Unit) {
         onFinished()
     }
 
+    val isNewYearTheme = LocalIsNewYearSnowTheme.current
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -152,6 +159,13 @@ fun SplashScreen(onFinished: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
             showCurveCut = false
         )
+        if (isNewYearTheme) {
+            NewYearSnowOverlay(
+                darkTheme = true,
+                showTopMist = false,
+                intensity = 0.85f
+            )
+        }
         Column(
             modifier = Modifier
                 .statusBarsPadding()
@@ -192,6 +206,10 @@ fun AuthScreen(
     var showForgotDialog by rememberSaveable { mutableStateOf(false) }
     var showLanguageSheet by rememberSaveable { mutableStateOf(false) }
     val scrollState = rememberScrollState()
+    val isNewYearTheme = LocalIsNewYearSnowTheme.current
+    val todayKey = rememberTodaySpecialDayKey()
+    val celebrationBadge = remember(todayKey) { SpecialDayResolver.todayHeaderBadge() }
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     Box(
         modifier = Modifier
@@ -212,7 +230,7 @@ fun AuthScreen(
                 AuthAuroraHeroBackdrop(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(396.dp),
+                        .height(356.dp),
                     bottomFadeColor = MaterialTheme.colorScheme.background,
                     showCurveCut = true
                 )
@@ -234,27 +252,52 @@ fun AuthScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.White.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .background(Turquoise, RoundedCornerShape(50))
-                                )
-                                Text(
-                                    text = strings.appName,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .background(
+                                                if (isNewYearTheme) MaterialTheme.colorScheme.tertiary else Turquoise,
+                                                RoundedCornerShape(50)
+                                            )
+                                    )
+                                    Text(
+                                        text = strings.appName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            if (isNewYearTheme && celebrationBadge?.second == SpecialDayKind.NEW_YEAR) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                                    modifier = Modifier.testTag("auth_new_year_badge")
+                                ) {
+                                    Text(
+                                        text = celebrationBadge.first,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -322,13 +365,6 @@ fun AuthScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    AuthFeatureHighlightsRow(
-                        copy = copy,
-                        modifier = Modifier.widthIn(max = 460.dp)
-                    )
-
                     Spacer(modifier = Modifier.height(22.dp))
 
                     // Overlapping elevated form card sits cleanly over the curved hero bottom edge
@@ -346,7 +382,7 @@ fun AuthScreen(
                         width = 1.dp,
                         brush = Brush.verticalGradient(
                             listOf(
-                                PrimaryBlue.copy(alpha = 0.24f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = if (isNewYearTheme) 0.30f else 0.24f),
                                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                             )
                         )
@@ -461,6 +497,13 @@ fun AuthScreen(
             }
         }
     }
+        if (isNewYearTheme) {
+            NewYearSnowOverlay(
+                darkTheme = isDarkTheme,
+                showTopMist = false,
+                intensity = 0.95f
+            )
+        }
     }
 
     if (showForgotDialog) {
@@ -603,11 +646,16 @@ private fun LoginForm(
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
+        val isNewYearTheme = LocalIsNewYearSnowTheme.current
         AuthGradientSubmitButton(
             text = strings.login,
             isLoading = isLoading,
             onClick = { onSubmit(identifier, password) },
-            gradientColors = listOf(PrimaryBlue, Turquoise),
+            gradientColors = if (isNewYearTheme) {
+                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+            } else {
+                listOf(PrimaryBlue, Turquoise)
+            },
             modifier = Modifier.testTag("login_submit_button")
         )
 
@@ -730,11 +778,16 @@ private fun RegisterForm(
         )
 
         Spacer(modifier = Modifier.height(18.dp))
+        val isNewYearTheme = LocalIsNewYearSnowTheme.current
         AuthGradientSubmitButton(
             text = strings.createAccount,
             isLoading = isLoading,
             onClick = { onSubmit(username, email, password, confirmPassword) },
-            gradientColors = listOf(PrimaryBlue, PurpleAccent),
+            gradientColors = if (isNewYearTheme) {
+                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+            } else {
+                listOf(PrimaryBlue, PurpleAccent)
+            },
             modifier = Modifier.testTag("register_submit_button")
         )
 

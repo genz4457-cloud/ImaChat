@@ -167,7 +167,7 @@ object SpecialDayResolver {
     }
 
     fun isNewYearSnowThemeDate(month1to12: Int, dayOfMonth: Int): Boolean =
-        (month1to12 == 12 && dayOfMonth == 31) || (month1to12 == 1 && dayOfMonth == 1)
+        (month1to12 == 12 && dayOfMonth in 30..31) || (month1to12 == 1 && dayOfMonth in 1..2)
 
     fun isTodayNewYearSnowTheme(): Boolean {
         val cal = Calendar.getInstance()

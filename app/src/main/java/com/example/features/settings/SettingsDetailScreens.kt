@@ -111,6 +111,7 @@ fun SettingsDetailScreen(
     ImeAwareBackHandler { onBack() }
     val strings = LocalAppStrings.current
     val isBusy by settingsViewModel.isBusy.collectAsStateWithLifecycle()
+    val appearanceState by settingsViewModel.appearanceState.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
 
     Scaffold(
@@ -149,6 +150,7 @@ fun SettingsDetailScreen(
                 )
                 SettingsCategory.NOTIFICATIONS -> NotificationsSettingsContent(
                     settings = settings,
+                    mentionEveryoneNotifications = appearanceState.mentionEveryoneNotifications,
                     settingsViewModel = settingsViewModel
                 )
                 SettingsCategory.APPEARANCE -> AppearanceSettingsContent(
@@ -500,6 +502,7 @@ private fun PrivacySettingsContent(
 @Composable
 private fun NotificationsSettingsContent(
     settings: UserSettings,
+    mentionEveryoneNotifications: Boolean,
     settingsViewModel: SettingsViewModel
 ) {
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -520,6 +523,13 @@ private fun NotificationsSettingsContent(
     }
     ToggleCard("Grup Bildirimleri", "Grup sohbetlerinden gelen yeni mesajları bildir", settings.groupNotifications) {
         settingsViewModel.updateSetting("groupNotifications", it)
+    }
+    ToggleCard(
+        "@herkes Bildirimleri",
+        "Grup sohbetlerinde @herkes yazıldığında özel bildirim al",
+        mentionEveryoneNotifications
+    ) {
+        settingsViewModel.setMentionEveryoneNotifications(it)
     }
     ToggleCard("Takip İstekleri", "Gizli hesabınıza gelen takip isteklerini bildir", settings.followRequestNotifications) {
         settingsViewModel.updateSetting("followRequestNotifications", it)

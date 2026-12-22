@@ -61,27 +61,41 @@ object ChatLinkUtils {
         return candidate
     }
 
+    private val MENTION_REGEX = Regex("""(?<![\p{L}\p{N}_.])@([\p{L}\p{N}_.]{1,32})""")
+
     fun buildLinkedMessageText(
         text: String,
         linkColor: Color,
         clickable: Boolean,
-        onOpenUrl: (String) -> Unit
+        onOpenUrl: (String) -> Unit,
+        mentionColor: Color = linkColor,
+        everyoneMentionColor: Color = mentionColor,
+        highlightMentions: Boolean = true
     ): AnnotatedString {
-        val matches = findLinks(text)
-        if (matches.isEmpty()) return AnnotatedString(text)
-        val style = SpanStyle(
+        val urlMatches = findLinks(text)
+        val mentionMatches = if (highlightMentions && text.contains('@')) {
+            MENTION_REGEX.findAll(text).filter { mention ->
+                val mStart = mention.range.first
+                val mEnd = mention.range.last + 1
+                urlMatches.none { url -> mStart >= url.start && mEnd <= url.endExclusive }
+            }.toList()
+        } else {
+            emptyList()
+        }
+        if (urlMatches.isEmpty() && mentionMatches.isEmpty()) return AnnotatedString(text)
+        val urlStyle = SpanStyle(
             color = linkColor,
             fontWeight = FontWeight.Medium,
             textDecoration = TextDecoration.Underline
         )
         return buildAnnotatedString {
             append(text)
-            matches.forEach { match ->
+            urlMatches.forEach { match ->
                 if (clickable) {
                     addLink(
                         clickable = LinkAnnotation.Clickable(
                             tag = "url",
-                            styles = TextLinkStyles(style = style),
+                            styles = TextLinkStyles(style = urlStyle),
                             linkInteractionListener = { onOpenUrl(match.normalizedUrl) }
                         ),
                         start = match.start,
@@ -89,11 +103,23 @@ object ChatLinkUtils {
                     )
                 } else {
                     addStyle(
-                        style = style,
+                        style = urlStyle,
                         start = match.start,
                         end = match.endExclusive
                     )
                 }
+            }
+            mentionMatches.forEach { match ->
+                val rawTag = match.groupValues[1].lowercase(java.util.Locale.forLanguageTag("tr-TR"))
+                val isEveryone = rawTag == "herkes" || rawTag == "everyone"
+                addStyle(
+                    style = SpanStyle(
+                        color = if (isEveryone) everyoneMentionColor else mentionColor,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    start = match.range.first,
+                    end = match.range.last + 1
+                )
             }
         }
     }

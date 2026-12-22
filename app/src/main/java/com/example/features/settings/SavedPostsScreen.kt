@@ -80,6 +80,7 @@ fun SavedPostsScreen(
     availableChats: List<ChatRoom>,
     onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit,
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit,
+    onAddPostToStory: ((ProfilePost) -> Unit)? = null,
     onOpenUserProfile: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -262,6 +263,7 @@ fun SavedPostsScreen(
                             isOwner = isOwner,
                             isLiked = isLiked,
                             isSaved = isSaved,
+                            directoryProfiles = directoryProfiles,
                             onPhotoClick = { pageIndex ->
                                 viewerPost = activePost
                                 viewerInitialPage = pageIndex
@@ -287,7 +289,27 @@ fun SavedPostsScreen(
                                     profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
                                 }
                             },
+                            onAddToStoryClick = if (onAddPostToStory != null) {
+                                {
+                                    if (activePost.allowShare || isOwner) {
+                                        onAddPostToStory(activePost)
+                                    } else {
+                                        profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
+                                    }
+                                }
+                            } else null,
                             onSaveClick = { profileViewModel.toggleSavePost(activePost) },
+                            onTogglePinClick = if (isOwner) {
+                                { profileViewModel.togglePostPin(activePost) }
+                            } else null,
+                            onTaggedUserClick = { handle ->
+                                val target = directoryProfiles.firstOrNull {
+                                    it.username.equals(handle, ignoreCase = true)
+                                }
+                                if (target != null && target.uid != profileViewModel.currentUserId) {
+                                    onOpenUserProfile(target.uid)
+                                }
+                            },
                             onControlsClick = { controlsSheetPost = activePost },
                             onEditClick = { editingPost = activePost },
                             onDeleteClick = { deleteCandidate = activePost }
@@ -343,6 +365,7 @@ fun SavedPostsScreen(
             comments = comments,
             onSendComment = { text -> profileViewModel.addPostComment(effectivePost, text) },
             onDeleteComment = { commentId -> profileViewModel.deletePostComment(effectivePost.id, commentId) },
+            onTogglePinComment = { commentId -> profileViewModel.toggleCommentPin(effectivePost, commentId) },
             onUserClick = { uid ->
                 commentsSheetPost = null
                 if (uid != profileViewModel.currentUserId) {
@@ -392,6 +415,12 @@ fun SavedPostsScreen(
                     }
                 }
             },
+            onShareToStory = if (onAddPostToStory != null) {
+                {
+                    shareSheetPost = null
+                    onAddPostToStory(effectivePost)
+                }
+            } else null,
             onSystemShare = {
                 val postUrl = PostShareLinkUtils.buildPostUrl(effectivePost.id)
                 if (postUrl.isNotBlank()) {
@@ -441,6 +470,7 @@ fun SavedPostsScreen(
         PostComposerSheet(
             initialImages = targetEdit.imageUrls,
             editingPost = targetEdit,
+            candidateProfiles = directoryProfiles.filter { it.uid != profileViewModel.currentUserId && !it.accountFrozen },
             onDismiss = { editingPost = null },
             onSave = { title, description, images, hideLikes, hideComments, hideShares, allowComments, allowShare ->
                 profileViewModel.updatePost(

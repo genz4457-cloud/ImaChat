@@ -200,7 +200,7 @@ class StatusRepository(
         questionReplyOffsetY: Double = -0.06,
         questionReplyScale: Double = 1.0,
         allowShare: Boolean = true
-    ): Result<Unit> {
+    ): Result<String> {
         val uid = requireUid()
         val docRef = db.collection("statuses").document()
         val visibilityPublic = privacy == StatusPrivacy.PUBLIC && !author.privateAccount
@@ -233,6 +233,7 @@ class StatusRepository(
             val kind = when (item.kind) {
                 "EMOJI" -> "EMOJI"
                 "GIF" -> "GIF"
+                "MENTION" -> "MENTION"
                 else -> "TEXT"
             }
             val maxItemTextLen = if (kind == "GIF") 24_000 else 500
@@ -341,7 +342,7 @@ class StatusRepository(
             val payload: Map<String, Any> = payloadMap.entries.mapNotNull { (k, v) -> v?.let { k to it } }.toMap()
 
             docRef.set(payload).await()
-            Result.success(Unit)
+            Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

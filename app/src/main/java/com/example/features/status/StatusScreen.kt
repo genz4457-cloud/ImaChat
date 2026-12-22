@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Favorite
@@ -62,7 +63,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -112,7 +112,10 @@ fun StatusScreen(
     directoryProfiles: List<PublicProfile> = emptyList(),
     pendingQuestionReply: com.example.core.model.StatusQuestionResponse? = null,
     onConsumePendingQuestionReply: () -> Unit = {},
+    pendingSharedPost: com.example.core.model.ProfilePost? = null,
+    onConsumePendingSharedPost: () -> Unit = {},
     onOpenStatusViewer: (groups: List<StatusAuthorGroup>, authorUid: String, startStoryIndex: Int) -> Unit = { _, _, _ -> },
+    onStatusPublished: (StatusStory) -> Unit = {},
     onComposerVisibilityChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -133,13 +136,25 @@ fun StatusScreen(
     var composerLaunchActionName by rememberSaveable { mutableStateOf(StatusComposerLaunchAction.NONE.name) }
     var selectedFilter by rememberSaveable { mutableStateOf(StatusFeedFilter.ALL.name) }
     var activeQuestionReply by remember { mutableStateOf<com.example.core.model.StatusQuestionResponse?>(null) }
+    var activeSharedPost by remember { mutableStateOf<com.example.core.model.ProfilePost?>(null) }
 
     LaunchedEffect(pendingQuestionReply?.id) {
         if (pendingQuestionReply != null) {
             activeQuestionReply = pendingQuestionReply
+            activeSharedPost = null
             composerLaunchActionName = StatusComposerLaunchAction.NONE.name
             showComposer = true
             onConsumePendingQuestionReply()
+        }
+    }
+
+    LaunchedEffect(pendingSharedPost?.id) {
+        if (pendingSharedPost != null) {
+            activeSharedPost = pendingSharedPost
+            activeQuestionReply = null
+            composerLaunchActionName = StatusComposerLaunchAction.NONE.name
+            showComposer = true
+            onConsumePendingSharedPost()
         }
     }
 
@@ -167,9 +182,11 @@ fun StatusScreen(
             followerUids = followerUids,
             candidateProfiles = candidateProfiles,
             initialQuestionReply = activeQuestionReply,
+            initialSharedPost = activeSharedPost,
             onBack = {
                 showComposer = false
                 activeQuestionReply = null
+                activeSharedPost = null
                 composerLaunchActionName = StatusComposerLaunchAction.NONE.name
             },
             onPublishText = { text, fontSize, textColorHex, bgHex, align, pos, privacy, selectedAudienceUids, textScale, textOffsetX, textOffsetY, durationSec, music, overlays, pollQuestion, pollOptions, pollOffsetX, pollOffsetY, pollScale, allowShare, questionDraft ->
@@ -209,10 +226,12 @@ fun StatusScreen(
                     questionReplyOffsetX = questionDraft.replyOffsetX.toDouble(),
                     questionReplyOffsetY = questionDraft.replyOffsetY.toDouble(),
                     questionReplyScale = questionDraft.replyScale.toDouble(),
-                    allowShare = allowShare
+                    allowShare = allowShare,
+                    onPublished = onStatusPublished
                 ) {
                     showComposer = false
                     activeQuestionReply = null
+                    activeSharedPost = null
                     composerLaunchActionName = StatusComposerLaunchAction.NONE.name
                 }
             },
@@ -256,10 +275,12 @@ fun StatusScreen(
                     questionReplyOffsetX = questionDraft.replyOffsetX.toDouble(),
                     questionReplyOffsetY = questionDraft.replyOffsetY.toDouble(),
                     questionReplyScale = questionDraft.replyScale.toDouble(),
-                    allowShare = allowShare
+                    allowShare = allowShare,
+                    onPublished = onStatusPublished
                 ) {
                     showComposer = false
                     activeQuestionReply = null
+                    activeSharedPost = null
                     composerLaunchActionName = StatusComposerLaunchAction.NONE.name
                 }
             }
@@ -277,16 +298,45 @@ fun StatusScreen(
                         GradientIconBadge(
                             icon = Icons.Rounded.AutoStories,
                             gradientColors = listOf(Turquoise, PrimaryBlue),
-                            size = 32.dp,
-                            iconSize = 18.dp,
-                            cornerRadius = 10.dp
+                            size = 36.dp,
+                            iconSize = 20.dp,
+                            cornerRadius = 11.dp
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = strings.statusTitle,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = strings.statusTitle,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Anlarını paylaş ve keşfet",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { openComposer(StatusComposerLaunchAction.NONE) },
+                        modifier = Modifier.testTag("status_topbar_create_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(PrimaryBlue.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = strings.addStatus,
+                                tint = PrimaryBlue,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -382,23 +432,34 @@ fun StatusScreen(
                     contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 88.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Quick-create Studio Card (GIF, Emoji, Yazı, Fotoğraf, Müzik, Anket)
+                    // Hero Story Studio Card with 1-Tap Launchers
                     item {
                         Card(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(24.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                            border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.16f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                PrimaryBlue.copy(alpha = 0.08f),
+                                                Turquoise.copy(alpha = 0.06f),
+                                                Color.Transparent
+                                            )
+                                        )
+                                    )
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(16.dp))
                                         .clickable {
                                             if (myGroup != null) {
                                                 onOpenStatusViewer(authorGroups, uid, myGroup.firstUnseenIndex)
@@ -412,117 +473,7 @@ fun StatusScreen(
                                         UserAvatar(
                                             photoUrl = myProfile?.photoUrl,
                                             displayName = myProfile?.displayName ?: strings.myStatus,
-                                            size = 52.dp,
-                                            hasUnseenStory = myGroup?.hasUnseen == true,
-                                            hasSeenStory = myGroup != null && !myGroup.hasUnseen
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .size(20.dp)
-                                                .clip(CircleShape)
-                                                .background(PrimaryBlue)
-                                                .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                                                .clickable { openComposer(StatusComposerLaunchAction.NONE) },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Add,
-                                                contentDescription = strings.addStatus,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (myGroup == null) strings.myStatus else "${strings.myStatus} (${myGroup.stories.size})",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = if (myGroup == null) {
-                                                "Fotoğraf, GIF, emoji, yazı, müzik veya anket paylaş"
-                                            } else if (myGroup.hasUnseen) {
-                                                "${myGroup.stories.size} aktif durum • İzlemek için dokun"
-                                            } else {
-                                                "${myGroup.stories.size} aktif durum • Tümü görüntülendi"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Button(
-                                        onClick = { openComposer(StatusComposerLaunchAction.NONE) },
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                        modifier = Modifier.testTag("add_status_header_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AddAPhoto,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Tasarla",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Horizontal Story Ring Strip — ONLY own + followed accounts, 1 ring per user
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = strings.recentStories,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (otherGroups.isNotEmpty()) {
-                                val unseenAuthorCount = otherGroups.count { it.hasUnseen }
-                                Text(
-                                    text = if (unseenAuthorCount > 0) "$unseenAuthorCount yeni kişi" else "${otherGroups.size} kişi",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (unseenAuthorCount > 0) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            item {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .width(74.dp)
-                                        .clickable {
-                                            if (myGroup != null) {
-                                                onOpenStatusViewer(authorGroups, uid, myGroup.firstUnseenIndex)
-                                            } else {
-                                                openComposer(StatusComposerLaunchAction.NONE)
-                                            }
-                                        }
-                                        .testTag("story_ring_own")
-                                ) {
-                                    Box {
-                                        UserAvatar(
-                                            photoUrl = myProfile?.photoUrl,
-                                            displayName = myProfile?.displayName ?: strings.myStatus,
-                                            size = 62.dp,
+                                            size = 56.dp,
                                             hasUnseenStory = myGroup?.hasUnseen == true,
                                             hasSeenStory = myGroup != null && !myGroup.hasUnseen
                                         )
@@ -531,8 +482,8 @@ fun StatusScreen(
                                                 .align(Alignment.BottomEnd)
                                                 .size(22.dp)
                                                 .clip(CircleShape)
-                                                .background(PrimaryBlue)
-                                                .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
+                                                .background(Brush.linearGradient(listOf(Turquoise, PrimaryBlue)))
+                                                .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
                                                 .clickable { openComposer(StatusComposerLaunchAction.NONE) },
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -544,63 +495,208 @@ fun StatusScreen(
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = strings.myStatus,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (myGroup == null) strings.myStatus else "${strings.myStatus} (${myGroup.stories.size})",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = when {
+                                                myGroup == null -> "Yeni bir an, müzik veya anket paylaş"
+                                                myGroup.hasUnseen -> "${myGroup.stories.size} aktif durum • İzlemek için dokun"
+                                                else -> "${myGroup.stories.size} aktif durum • Tümü görüntülendi"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        onClick = { openComposer(StatusComposerLaunchAction.NONE) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color.Transparent,
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier.testTag("add_status_header_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise)))
+                                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AddAPhoto,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Tasarla",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                            items(otherGroups, key = { it.authorUid }) { group ->
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                        }
+                    }
+
+                    // Horizontal Story Ring Strip inside sleek rounded container
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
                                     modifier = Modifier
-                                        .width(74.dp)
-                                        .clickable {
-                                            onOpenStatusViewer(authorGroups, group.authorUid, group.firstUnseenIndex)
-                                        }
-                                        .testTag("story_ring_${group.authorUid}")
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box {
-                                        UserAvatar(
-                                            photoUrl = group.authorPhotoUrl,
-                                            displayName = group.authorDisplayName,
-                                            size = 62.dp,
-                                            hasUnseenStory = group.hasUnseen,
-                                            hasSeenStory = !group.hasUnseen
-                                        )
-                                        if (group.stories.size > 1) {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = if (group.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.surfaceVariant,
-                                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.background),
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomEnd)
-                                                    .size(21.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text(
-                                                        text = (if (group.hasUnseen) group.unseenCount else group.stories.size).toString(),
-                                                        color = if (group.hasUnseen) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold
+                                    Text(
+                                        text = strings.recentStories,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (otherGroups.isNotEmpty()) {
+                                        val unseenAuthorCount = otherGroups.count { it.hasUnseen }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (unseenAuthorCount > 0) PrimaryBlue.copy(alpha = 0.12f)
+                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                        ) {
+                                            Text(
+                                                text = if (unseenAuthorCount > 0) "$unseenAuthorCount yeni" else "${otherGroups.size} kişi",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (unseenAuthorCount > 0) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    item {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(74.dp)
+                                                .clickable {
+                                                    if (myGroup != null) {
+                                                        onOpenStatusViewer(authorGroups, uid, myGroup.firstUnseenIndex)
+                                                    } else {
+                                                        openComposer(StatusComposerLaunchAction.NONE)
+                                                    }
+                                                }
+                                                .testTag("story_ring_own")
+                                        ) {
+                                            Box {
+                                                UserAvatar(
+                                                    photoUrl = myProfile?.photoUrl,
+                                                    displayName = myProfile?.displayName ?: strings.myStatus,
+                                                    size = 64.dp,
+                                                    hasUnseenStory = myGroup?.hasUnseen == true,
+                                                    hasSeenStory = myGroup != null && !myGroup.hasUnseen
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Brush.linearGradient(listOf(Turquoise, PrimaryBlue)))
+                                                        .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                                        .clickable { openComposer(StatusComposerLaunchAction.NONE) },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Add,
+                                                        contentDescription = strings.addStatus,
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(14.dp)
                                                     )
                                                 }
                                             }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = strings.myStatus,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = group.authorDisplayName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (group.hasUnseen) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (group.hasUnseen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    items(otherGroups, key = { it.authorUid }) { group ->
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(74.dp)
+                                                .clickable {
+                                                    onOpenStatusViewer(authorGroups, group.authorUid, group.firstUnseenIndex)
+                                                }
+                                                .testTag("story_ring_${group.authorUid}")
+                                        ) {
+                                            Box {
+                                                UserAvatar(
+                                                    photoUrl = group.authorPhotoUrl,
+                                                    displayName = group.authorDisplayName,
+                                                    size = 64.dp,
+                                                    hasUnseenStory = group.hasUnseen,
+                                                    hasSeenStory = !group.hasUnseen
+                                                )
+                                                if (group.stories.size > 1) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = if (group.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.surfaceVariant,
+                                                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomEnd)
+                                                            .size(22.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                text = (if (group.hasUnseen) group.unseenCount else group.stories.size).toString(),
+                                                                color = if (group.hasUnseen) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = group.authorDisplayName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (group.hasUnseen) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (group.hasUnseen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -736,173 +832,211 @@ private fun StatusGroupPreviewCard(
     val latestStory = group.stories.last()
     val totalLikes = group.stories.sumOf { it.likesCount }
     val totalComments = group.stories.sumOf { it.commentsCount }
+    val mentionCount = group.stories.sumOf { s -> s.overlays.count { it.kind == "MENTION" } }
 
     Card(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (group.hasUnseen) 2.5.dp else 1.dp),
         border = if (group.hasUnseen) {
-            BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.25f))
+            BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.30f))
         } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
         },
         modifier = Modifier
             .fillMaxWidth()
             .testTag("status_group_card_${group.authorUid}")
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            UserAvatar(
-                photoUrl = group.authorPhotoUrl,
-                displayName = group.authorDisplayName,
-                size = 52.dp,
-                hasUnseenStory = group.hasUnseen,
-                hasSeenStory = !group.hasUnseen
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = group.authorDisplayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (group.hasUnseen) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    VerifiedAccountBadge(
-                        username = group.authorUsername,
-                        iconSize = 16.dp
-                    )
-                }
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val hasPoll = latestStory.pollQuestion.isNotBlank() && latestStory.pollOptions.size >= 2
-                    val hasQuestionBox = latestStory.questionBoxPrompt.isNotBlank()
-                    val hasQuestionReply = latestStory.questionReplyText.isNotBlank()
-                    val hasGifOverlay = latestStory.overlays.any { it.kind == "GIF" }
-                    val isGifMedia = latestStory.statusType == StatusType.IMAGE.name &&
-                        StatusGifCache.isAnimatedGifDataUrl(latestStory.mediaUrl)
-                    val typeIcon = when {
-                        hasPoll && latestStory.statusType == StatusType.TEXT.name -> Icons.Rounded.Poll
-                        hasGifOverlay || isGifMedia -> Icons.Rounded.GifBox
-                        latestStory.statusType == StatusType.IMAGE.name -> Icons.Rounded.PhotoCamera
-                        latestStory.statusType == StatusType.VIDEO.name -> Icons.Rounded.Videocam
-                        else -> Icons.Rounded.TextFields
-                    }
-                    GradientIconBadge(
-                        icon = typeIcon,
-                        gradientColors = if (group.hasUnseen) listOf(PrimaryBlue, Turquoise) else listOf(Color(0xFF94A3B8), Color(0xFF64748B)),
-                        size = 20.dp,
-                        iconSize = 12.dp,
-                        cornerRadius = 6.dp
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    val overlayPreview = latestStory.overlays
-                        .filter { it.kind != "GIF" }
-                        .joinToString(" ") { it.text }
-                        .trim()
-                    Text(
-                        text = when {
-                            hasQuestionReply -> "Yanıt: ${latestStory.questionReplyText}"
-                            hasQuestionBox -> "Soru: ${latestStory.questionBoxPrompt}"
-                            hasPoll -> "Anket: ${latestStory.pollQuestion}"
-                            latestStory.textContent.isNotBlank() -> latestStory.textContent
-                            overlayPreview.isNotBlank() -> overlayPreview
-                            isGifMedia || hasGifOverlay -> "GIF durumu"
-                            latestStory.statusType == StatusType.IMAGE.name -> strings.photo
-                            latestStory.statusType == StatusType.VIDEO.name -> strings.video
-                            else -> strings.statusTitle
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (group.hasUnseen) PrimaryBlue.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                    ) {
-                        Text(
-                            text = if (group.hasUnseen) {
-                                "${group.unseenCount} yeni • ${group.stories.size} durum"
-                            } else {
-                                "Görüldü • ${group.stories.size} durum"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (group.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                    Text(
-                        text = DateFormatUtils.formatChatListTime(latestStory.createdAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (latestStory.musicVideoId.isNotBlank() && latestStory.musicTitle.isNotBlank()) {
-                    val isMusicHidden = latestStory.musicDisplayStyle == MusicDisplayStyle.HIDDEN.name
-                    Spacer(modifier = Modifier.height(3.dp))
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (group.hasUnseen) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(4.dp)
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                        .background(Brush.verticalGradient(listOf(PrimaryBlue, Turquoise)))
+                )
+            }
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                UserAvatar(
+                    photoUrl = group.authorPhotoUrl,
+                    displayName = group.authorDisplayName,
+                    size = 54.dp,
+                    hasUnseenStory = group.hasUnseen,
+                    hasSeenStory = !group.hasUnseen
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (isMusicHidden) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = PurpleAccent,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = if (isMusicHidden) "Sesli durum" else latestStory.musicTitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PurpleAccent,
+                            text = group.authorDisplayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (group.hasUnseen) FontWeight.Bold else FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        VerifiedAccountBadge(
+                            username = group.authorUsername,
+                            iconSize = 16.dp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val hasPoll = latestStory.pollQuestion.isNotBlank() && latestStory.pollOptions.size >= 2
+                        val hasQuestionBox = latestStory.questionBoxPrompt.isNotBlank()
+                        val hasQuestionReply = latestStory.questionReplyText.isNotBlank()
+                        val hasGifOverlay = latestStory.overlays.any { it.kind == "GIF" }
+                        val isGifMedia = latestStory.statusType == StatusType.IMAGE.name &&
+                            StatusGifCache.isAnimatedGifDataUrl(latestStory.mediaUrl)
+                        val typeIcon = when {
+                            hasPoll && latestStory.statusType == StatusType.TEXT.name -> Icons.Rounded.Poll
+                            hasGifOverlay || isGifMedia -> Icons.Rounded.GifBox
+                            latestStory.statusType == StatusType.IMAGE.name -> Icons.Rounded.PhotoCamera
+                            latestStory.statusType == StatusType.VIDEO.name -> Icons.Rounded.Videocam
+                            else -> Icons.Rounded.TextFields
+                        }
+                        GradientIconBadge(
+                            icon = typeIcon,
+                            gradientColors = if (group.hasUnseen) listOf(PrimaryBlue, Turquoise) else listOf(Color(0xFF94A3B8), Color(0xFF64748B)),
+                            size = 20.dp,
+                            iconSize = 12.dp,
+                            cornerRadius = 6.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val overlayPreview = latestStory.overlays
+                            .filter { it.kind != "GIF" }
+                            .joinToString(" ") { it.text }
+                            .trim()
+                        Text(
+                            text = when {
+                                hasQuestionReply -> "Yanıt: ${latestStory.questionReplyText}"
+                                hasQuestionBox -> "Soru: ${latestStory.questionBoxPrompt}"
+                                hasPoll -> "Anket: ${latestStory.pollQuestion}"
+                                latestStory.textContent.isNotBlank() -> latestStory.textContent
+                                overlayPreview.isNotBlank() -> overlayPreview
+                                isGifMedia || hasGifOverlay -> "GIF durumu"
+                                latestStory.statusType == StatusType.IMAGE.name -> strings.photo
+                                latestStory.statusType == StatusType.VIDEO.name -> strings.video
+                                else -> strings.statusTitle
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (group.hasUnseen) PrimaryBlue.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                text = if (group.hasUnseen) {
+                                    "${group.unseenCount} yeni • ${group.stories.size} durum"
+                                } else {
+                                    "Görüldü • ${group.stories.size} durum"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (group.hasUnseen) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (mentionCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Turquoise.copy(alpha = 0.14f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AlternateEmail,
+                                        contentDescription = "Etiketli durum",
+                                        tint = Turquoise,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = mentionCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Turquoise
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = DateFormatUtils.formatChatListTime(latestStory.createdAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (latestStory.musicVideoId.isNotBlank() && latestStory.musicTitle.isNotBlank()) {
+                        val isMusicHidden = latestStory.musicDisplayStyle == MusicDisplayStyle.HIDDEN.name
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (isMusicHidden) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = PurpleAccent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = if (isMusicHidden) "Sesli durum" else latestStory.musicTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PurpleAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                StatusMiniThumbnail(story = latestStory, context = context)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Favorite,
-                        contentDescription = null,
-                        tint = Color(0xFFFF5C7C),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = totalLikes.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.ChatBubbleOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = totalComments.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StatusMiniThumbnail(story = latestStory, context = context)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = null,
+                            tint = Color(0xFFFF5C7C),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = totalLikes.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = totalComments.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -922,9 +1056,10 @@ private fun StatusMiniThumbnail(
     }
     Box(
         modifier = Modifier
-            .size(width = 42.dp, height = 56.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(parseColorSafe(story.backgroundColorHex, Color(0xFF1E293B))),
+            .size(width = 52.dp, height = 70.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(parseColorSafe(story.backgroundColorHex, Color(0xFF1E293B)))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
         if (previewImageUrl.isNotBlank()) {
@@ -951,17 +1086,17 @@ private fun StatusMiniThumbnail(
                 story.pollQuestion
             }
             if (story.statusType == StatusType.VIDEO.name) {
-                Icon(Icons.Rounded.Videocam, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Videocam, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
             } else {
                 Text(
                     text = previewText.ifBlank { "✨" },
                     color = Color.White,
-                    fontSize = 9.sp,
-                    lineHeight = 11.sp,
+                    fontSize = 9.5.sp,
+                    lineHeight = 11.5.sp,
                     textAlign = TextAlign.Center,
-                    maxLines = 3,
+                    maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(3.dp)
+                    modifier = Modifier.padding(4.dp)
                 )
             }
         }

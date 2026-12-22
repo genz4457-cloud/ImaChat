@@ -119,6 +119,18 @@ class SettingsViewModel(
         }
     }
 
+    fun setMentionEveryoneNotifications(enabled: Boolean) {
+        viewModelScope.launch {
+            themePreferences.setMentionEveryoneNotifications(enabled)
+        }
+    }
+
+    fun updatePresence(online: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setPresence(online)
+        }
+    }
+
     fun setGlobalChatBackgroundColor(primaryArgb: Long, secondaryArgb: Long) {
         viewModelScope.launch {
             themePreferences.setChatBackgroundColor("GLOBAL", primaryArgb, secondaryArgb)

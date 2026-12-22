@@ -1,6 +1,7 @@
 package com.example.features.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -25,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +38,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -49,6 +54,7 @@ import com.example.ui.components.UserAvatar
 import com.example.ui.components.imeAwareDialogProperties
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
+import com.example.ui.theme.Turquoise
 
 @Composable
 fun JoinGroupByLinkDialog(
@@ -63,17 +69,28 @@ fun JoinGroupByLinkDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = imeAwareDialogProperties(),
+        shape = RoundedCornerShape(22.dp),
         icon = {
-            Icon(
-                imageVector = Icons.Rounded.Link,
-                contentDescription = null,
-                tint = PrimaryBlue
-            )
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Link,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(25.dp)
+                )
+            }
         },
         title = {
             Text(
                 text = "Bağlantı ile Gruba Katıl",
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
             )
         },
         text = {
@@ -85,7 +102,9 @@ fun JoinGroupByLinkDialog(
                 Text(
                     text = "Bir grup davet bağlantısı veya davet kodu girin.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = rawInput,
@@ -110,6 +129,12 @@ fun JoinGroupByLinkDialog(
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PrimaryBlue,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("join_group_link_input")
@@ -130,10 +155,11 @@ fun JoinGroupByLinkDialog(
                     onSubmit(code)
                 },
                 enabled = extracted != null,
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                 modifier = Modifier.testTag("join_group_lookup_button")
             ) {
-                Text("Devam Et")
+                Text("Devam Et", fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
@@ -157,6 +183,35 @@ fun GroupInvitePreviewDialog(
 ) {
     AlertDialog(
         onDismissRequest = { if (!isJoining) onDismiss() },
+        shape = RoundedCornerShape(22.dp),
+        icon = if (isLoading || errorMessage != null || invite == null) {
+            {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(
+                            if (errorMessage != null || (!isLoading && invite == null)) {
+                                Brush.linearGradient(listOf(ErrorRed.copy(alpha = 0.9f), ErrorRed.copy(alpha = 0.7f)))
+                            } else {
+                                Brush.linearGradient(listOf(PrimaryBlue, Turquoise))
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (errorMessage != null || (!isLoading && invite == null)) {
+                            Icons.Rounded.ErrorOutline
+                        } else {
+                            Icons.Rounded.Group
+                        },
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        } else null,
         title = {
             Text(
                 text = when {
@@ -164,7 +219,8 @@ fun GroupInvitePreviewDialog(
                     errorMessage != null || invite == null -> "Davet Bağlantısı"
                     else -> "Gruba Katıl"
                 },
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
             )
         },
         text = {
@@ -186,38 +242,36 @@ fun GroupInvitePreviewDialog(
                     }
                 }
                 errorMessage != null || invite == null -> {
-                    Column(
+                    Text(
+                        text = errorMessage ?: "Davet bağlantısı geçersiz veya iptal edilmiş.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = ErrorRed,
-                            modifier = Modifier.size(38.dp)
-                        )
-                        Text(
-                            text = errorMessage ?: "Davet bağlantısı geçersiz veya iptal edilmiş.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                            .padding(vertical = 6.dp)
+                    )
                 }
                 else -> {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        UserAvatar(
-                            photoUrl = invite.groupPhotoUrl.takeIf { it.isNotBlank() },
-                            displayName = invite.groupName.ifBlank { "Grup" },
-                            size = 68.dp
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise)))
+                                .padding(3.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            UserAvatar(
+                                photoUrl = invite.groupPhotoUrl.takeIf { it.isNotBlank() },
+                                displayName = invite.groupName.ifBlank { "Grup" },
+                                size = 70.dp
+                            )
+                        }
                         Text(
                             text = invite.groupName.ifBlank { "İmaChat Grubu" },
                             style = MaterialTheme.typography.titleMedium,
@@ -277,15 +331,17 @@ fun GroupInvitePreviewDialog(
                 if (alreadyMember) {
                     Button(
                         onClick = onOpenGroup,
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                         modifier = Modifier.testTag("invite_open_group_button")
                     ) {
-                        Text("Grubu Aç")
+                        Text("Grubu Aç", fontWeight = FontWeight.SemiBold)
                     }
                 } else {
                     Button(
                         onClick = onConfirmJoin,
                         enabled = !isJoining,
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                         modifier = Modifier.testTag("invite_confirm_join_button")
                     ) {
@@ -297,11 +353,14 @@ fun GroupInvitePreviewDialog(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         }
-                        Text(if (isJoining) "Katılınıyor..." else "Gruba Katıl")
+                        Text(if (isJoining) "Katılınıyor..." else "Gruba Katıl", fontWeight = FontWeight.SemiBold)
                     }
                 }
             } else if (!isLoading) {
-                Button(onClick = onDismiss) {
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
                     Text("Tamam")
                 }
             }

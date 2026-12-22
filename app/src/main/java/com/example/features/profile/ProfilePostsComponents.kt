@@ -10,16 +10,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -32,6 +38,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
@@ -44,6 +52,8 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -61,8 +71,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -85,6 +97,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.i18n.LocalAppStrings
@@ -93,6 +108,8 @@ import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
 import com.example.core.util.DateFormatUtils
 import com.example.core.util.MediaUtils
+import com.example.core.util.MentionAndPresenceUtils
+import com.example.core.util.PostMetaUtils
 import com.example.core.util.PostShareLinkUtils
 import com.example.ui.components.ImeDismissOnBackEffect
 import com.example.ui.components.UserAvatar
@@ -117,6 +134,7 @@ fun ProfilePostsSection(
     directoryProfiles: List<PublicProfile> = emptyList(),
     onSharePostToChat: (ChatRoom, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
     onSharePostToUser: (PublicProfile, ProfilePost, String, (Boolean, String?) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "Paylaşım yapılamadı.") },
+    onAddPostToStory: ((ProfilePost) -> Unit)? = null,
     onInspectUserProfile: (String) -> Unit = {},
     onAddPostClick: () -> Unit,
     onEditPost: (ProfilePost) -> Unit,
@@ -128,6 +146,7 @@ fun ProfilePostsSection(
     val blockedUsers by profileViewModel.blockedUsers.collectAsStateWithLifecycle()
     val blockedUids = remember(blockedUsers) { blockedUsers.map { it.blockedUid }.toSet() }
 
+    var selectedDetailPostId by remember { mutableStateOf<String?>(null) }
     var viewerPost by remember { mutableStateOf<ProfilePost?>(null) }
     var viewerInitialPage by remember { mutableStateOf(0) }
     var deleteCandidate by remember { mutableStateOf<ProfilePost?>(null) }
@@ -250,47 +269,160 @@ fun ProfilePostsSection(
                 }
             }
         } else {
-            posts.forEach { post ->
-                val likes by remember(post.id) {
-                    profileViewModel.observePostLikes(post.id)
-                }.collectAsStateWithLifecycle(emptyList())
-                val isLiked = likes.any { it.likerUid == profileViewModel.currentUserId }
-                val isSaved = post.id in savedPostIds
-
-                ProfilePostCard(
-                    post = post,
-                    isOwner = isOwner,
-                    isLiked = isLiked,
-                    isSaved = isSaved,
-                    onPhotoClick = { pageIndex ->
-                        viewerPost = post
-                        viewerInitialPage = pageIndex
-                    },
-                    onLikeClick = { profileViewModel.togglePostLike(post) },
-                    onLikesCountClick = {
-                        if (isOwner || !post.hideLikeCount) {
-                            likesSheetPost = post
-                        }
-                    },
-                    onCommentClick = { commentsSheetPost = post },
-                    onShareClick = {
-                        if (post.allowShare || isOwner) {
-                            sendingShareTargetKey = null
-                            shareErrorMessage = null
-                            shareSheetPost = post
-                        } else {
-                            profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
-                        }
-                    },
-                    onSaveClick = { profileViewModel.toggleSavePost(post) },
-                    onControlsClick = { controlsSheetPost = post },
-                    onEditClick = { onEditPost(post) },
-                    onDeleteClick = { deleteCandidate = post }
+            val sortedPosts = remember(posts) {
+                posts.sortedWith(
+                    compareByDescending<ProfilePost> {
+                        PostMetaUtils.parsePostMeta(it.description).isPinned
+                    }.thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 )
+            }
+            val postRows = remember(sortedPosts) { sortedPosts.chunked(3) }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_posts_grid"),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                postRows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        rowItems.forEach { post ->
+                            ProfilePostGridTile(
+                                post = post,
+                                onClick = { selectedDetailPostId = post.id },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(3 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(72.dp))
+    }
+
+    val activeDetailPost = selectedDetailPostId?.let { id -> posts.firstOrNull { it.id == id } }
+    if (activeDetailPost != null) {
+        val likes by remember(activeDetailPost.id) {
+            profileViewModel.observePostLikes(activeDetailPost.id)
+        }.collectAsStateWithLifecycle(emptyList())
+        val isLiked = likes.any { it.likerUid == profileViewModel.currentUserId }
+        val isSaved = activeDetailPost.id in savedPostIds
+        val detailScrollState = rememberScrollState()
+
+        Dialog(
+            onDismissRequest = { selectedDetailPostId = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.background,
+                tonalElevation = 6.dp,
+                shadowElevation = 12.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 28.dp)
+                    .testTag("profile_post_detail_dialog")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Gönderi",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(
+                            onClick = { selectedDetailPostId = null },
+                            modifier = Modifier.testTag("profile_post_detail_close")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = strings.close
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(detailScrollState)
+                            .padding(12.dp)
+                    ) {
+                        ProfilePostCard(
+                            post = activeDetailPost,
+                            isOwner = isOwner,
+                            isLiked = isLiked,
+                            isSaved = isSaved,
+                            directoryProfiles = directoryProfiles,
+                            onPhotoClick = { pageIndex ->
+                                viewerPost = activeDetailPost
+                                viewerInitialPage = pageIndex
+                            },
+                            onLikeClick = { profileViewModel.togglePostLike(activeDetailPost) },
+                            onLikesCountClick = {
+                                if (isOwner || !activeDetailPost.hideLikeCount) {
+                                    likesSheetPost = activeDetailPost
+                                }
+                            },
+                            onCommentClick = { commentsSheetPost = activeDetailPost },
+                            onShareClick = {
+                                if (activeDetailPost.allowShare || isOwner) {
+                                    sendingShareTargetKey = null
+                                    shareErrorMessage = null
+                                    shareSheetPost = activeDetailPost
+                                } else {
+                                    profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
+                                }
+                            },
+                            onAddToStoryClick = if (onAddPostToStory != null) {
+                                {
+                                    if (activeDetailPost.allowShare || isOwner) {
+                                        selectedDetailPostId = null
+                                        onAddPostToStory(activeDetailPost)
+                                    } else {
+                                        profileViewModel.showFeedback("Bu gönderide paylaşım kapatılmış.")
+                                    }
+                                }
+                            } else null,
+                            onSaveClick = { profileViewModel.toggleSavePost(activeDetailPost) },
+                            onTogglePinClick = if (isOwner) {
+                                { profileViewModel.togglePostPin(activeDetailPost) }
+                            } else null,
+                            onTaggedUserClick = { handle ->
+                                val target = directoryProfiles.firstOrNull {
+                                    it.username.equals(handle, ignoreCase = true)
+                                }
+                                if (target != null && target.uid != profileViewModel.currentUserId) {
+                                    selectedDetailPostId = null
+                                    onInspectUserProfile(target.uid)
+                                }
+                            },
+                            onControlsClick = { controlsSheetPost = activeDetailPost },
+                            onEditClick = {
+                                selectedDetailPostId = null
+                                onEditPost(activeDetailPost)
+                            },
+                            onDeleteClick = {
+                                deleteCandidate = activeDetailPost
+                            }
+                        )
+                    }
+                }
+            }
+        }
     }
 
     viewerPost?.let { post ->
@@ -333,6 +465,9 @@ fun ProfilePostsSection(
             },
             onDeleteComment = { commentId ->
                 profileViewModel.deletePostComment(livePost.id, commentId)
+            },
+            onTogglePinComment = { commentId ->
+                profileViewModel.toggleCommentPin(livePost, commentId)
             },
             onUserClick = { uid ->
                 commentsSheetPost = null
@@ -380,6 +515,12 @@ fun ProfilePostsSection(
                     }
                 }
             },
+            onShareToStory = if (onAddPostToStory != null) {
+                {
+                    shareSheetPost = null
+                    onAddPostToStory(livePost)
+                }
+            } else null,
             onSystemShare = {
                 val postUrl = PostShareLinkUtils.buildPostUrl(livePost.id)
                 if (postUrl.isNotBlank()) {
@@ -447,18 +588,199 @@ fun ProfilePostsSection(
 }
 
 @Composable
+private fun ProfilePostGridTile(
+    post: ProfilePost,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val photos = post.imageUrls
+    val hasPhoto = photos.isNotEmpty()
+    val meta = remember(post.description) { PostMetaUtils.parsePostMeta(post.description) }
+    val taggedHandles = remember(meta, post.title) {
+        PostMetaUtils.resolveAllTaggedHandles(meta, post.title, meta.cleanDescription)
+    }
+    val fallbackPalette = remember(post.id) {
+        when (kotlin.math.abs(post.id.hashCode()) % 3) {
+            0 -> listOf(PrimaryBlue, Turquoise)
+            1 -> listOf(PurpleAccent, PrimaryBlue)
+            else -> listOf(Color(0xFF0F766E), PrimaryBlue)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (hasPhoto) {
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.surfaceVariant,
+                            MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    )
+                } else {
+                    Brush.linearGradient(fallbackPalette)
+                }
+            )
+            .clickable(onClick = onClick)
+            .testTag("profile_post_grid_item_${post.id}")
+    ) {
+        if (hasPhoto) {
+            AsyncImage(
+                model = photos.first(),
+                contentDescription = post.title.ifBlank { strings.photo },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (post.title.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
+                            )
+                        )
+                        .padding(
+                            start = 6.dp,
+                            end = if (taggedHandles.isNotEmpty()) 34.dp else 6.dp,
+                            top = 5.dp,
+                            bottom = 5.dp
+                        )
+                ) {
+                    Text(
+                        text = post.title,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (photos.size > 1) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.62f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Collections,
+                            contentDescription = "Çoklu fotoğraf",
+                            tint = Color.White,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = photos.size.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = post.title.ifBlank { meta.cleanDescription.ifBlank { "Gönderi" } },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (meta.isPinned) {
+            Surface(
+                shape = CircleShape,
+                color = PrimaryBlue.copy(alpha = 0.92f),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(5.dp)
+                    .size(22.dp)
+                    .testTag("profile_post_grid_pin_${post.id}")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = "Sabitli gönderi",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+        }
+
+        if (taggedHandles.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color.Black.copy(alpha = 0.66f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(5.dp)
+                    .testTag("profile_post_grid_tags_${post.id}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AlternateEmail,
+                        contentDescription = "Etiketlenen kişiler",
+                        tint = Color.White,
+                        modifier = Modifier.size(10.dp)
+                    )
+                    Text(
+                        text = taggedHandles.size.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun ProfilePostCard(
     post: ProfilePost,
     isOwner: Boolean,
     isLiked: Boolean,
     isSaved: Boolean,
+    directoryProfiles: List<PublicProfile> = emptyList(),
     onPhotoClick: (Int) -> Unit,
     onAuthorClick: (() -> Unit)? = null,
     onLikeClick: () -> Unit,
     onLikesCountClick: () -> Unit,
     onCommentClick: () -> Unit,
     onShareClick: () -> Unit,
+    onAddToStoryClick: (() -> Unit)? = null,
     onSaveClick: () -> Unit,
+    onTogglePinClick: (() -> Unit)? = null,
+    onTaggedUserClick: (String) -> Unit = {},
     onControlsClick: () -> Unit = {},
     onEditClick: () -> Unit = {},
     onDeleteClick: () -> Unit = {}
@@ -466,11 +788,19 @@ fun ProfilePostCard(
     val strings = LocalAppStrings.current
     val photos = post.imageUrls
     val pagerState = rememberPagerState(pageCount = { photos.size.coerceAtLeast(1) })
+    val postMeta = remember(post.description) { PostMetaUtils.parsePostMeta(post.description) }
+    val taggedHandles = remember(postMeta, post.title) {
+        PostMetaUtils.resolveAllTaggedHandles(postMeta, post.title, postMeta.cleanDescription)
+    }
 
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        border = BorderStroke(
+            width = if (postMeta.isPinned) 1.2.dp else 1.dp,
+            color = if (postMeta.isPinned) PrimaryBlue.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -517,6 +847,19 @@ fun ProfilePostCard(
                 }
                 if (isOwner) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onTogglePinClick != null) {
+                            IconButton(
+                                onClick = onTogglePinClick,
+                                modifier = Modifier.testTag("pin_post_${post.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = if (postMeta.isPinned) "Sabitlemeyi kaldır" else "Profilde sabitle",
+                                    tint = if (postMeta.isPinned) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = onControlsClick,
                             modifier = Modifier.testTag("controls_post_${post.id}")
@@ -550,6 +893,37 @@ fun ProfilePostCard(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
+                    }
+                }
+            }
+
+            if (postMeta.isPinned) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = PrimaryBlue.copy(alpha = 0.12f),
+                    border = BorderStroke(0.8.dp, PrimaryBlue.copy(alpha = 0.3f)),
+                    modifier = Modifier
+                        .padding(horizontal = 14.dp)
+                        .padding(bottom = 8.dp)
+                        .testTag("pinned_post_badge_${post.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = null,
+                            tint = PrimaryBlue,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Sabitli gönderi",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PrimaryBlue
+                        )
                     }
                 }
             }
@@ -619,7 +993,7 @@ fun ProfilePostCard(
                 }
             }
 
-            if (post.title.isNotBlank() || post.description.isNotBlank()) {
+            if (post.title.isNotBlank() || postMeta.cleanDescription.isNotBlank()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -633,12 +1007,61 @@ fun ProfilePostCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    if (post.description.isNotBlank()) {
+                    if (postMeta.cleanDescription.isNotBlank()) {
                         Text(
-                            text = post.description,
+                            text = postMeta.cleanDescription,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            if (taggedHandles.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .padding(bottom = 8.dp)
+                        .testTag("post_tagged_users_${post.id}"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    taggedHandles.forEach { handle ->
+                        val resolvedProfile = directoryProfiles.firstOrNull {
+                            it.username.equals(handle, ignoreCase = true)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Turquoise.copy(alpha = 0.12f),
+                            border = BorderStroke(0.8.dp, Turquoise.copy(alpha = 0.3f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onTaggedUserClick(handle) }
+                                .testTag("post_tagged_chip_${handle}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AlternateEmail,
+                                    contentDescription = null,
+                                    tint = Turquoise,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = resolvedProfile?.username?.ifBlank { handle } ?: handle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Turquoise,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -778,6 +1201,22 @@ fun ProfilePostCard(
                             )
                         }
                     }
+                    // Add to Story
+                    if (onAddToStoryClick != null) {
+                        IconButton(
+                            onClick = onAddToStoryClick,
+                            modifier = Modifier
+                                .alpha(if (shareAllowed) 1f else 0.45f)
+                                .testTag("add_post_to_story_${post.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoStories,
+                                contentDescription = "Hikayeye ekle",
+                                tint = Turquoise,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Save Bookmark
@@ -825,11 +1264,12 @@ private fun PostLockBadge(text: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PostComposerSheet(
     initialImages: List<String>,
     editingPost: ProfilePost? = null,
+    candidateProfiles: List<PublicProfile> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -849,13 +1289,24 @@ fun PostComposerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
 
+    val initialMeta = remember(editingPost?.id, editingPost?.description) {
+        PostMetaUtils.parsePostMeta(editingPost?.description.orEmpty())
+    }
+
     val images = remember(editingPost?.id, initialImages) {
         mutableStateListOf<String>().apply {
             addAll((editingPost?.imageUrls ?: initialImages).take(6))
         }
     }
     var title by remember(editingPost?.id) { mutableStateOf(editingPost?.title ?: "") }
-    var description by remember(editingPost?.id) { mutableStateOf(editingPost?.description ?: "") }
+    var description by remember(editingPost?.id) { mutableStateOf(initialMeta.cleanDescription) }
+    var isPinned by remember(editingPost?.id) { mutableStateOf(initialMeta.isPinned) }
+    val taggedHandles = remember(editingPost?.id) {
+        mutableStateListOf<String>().apply {
+            addAll(initialMeta.taggedUsernames)
+        }
+    }
+    var showTagPicker by remember { mutableStateOf(false) }
     var hideLikeCount by remember(editingPost?.id) { mutableStateOf(editingPost?.hideLikeCount ?: false) }
     var hideCommentCount by remember(editingPost?.id) { mutableStateOf(editingPost?.hideCommentCount ?: false) }
     var hideShareCount by remember(editingPost?.id) { mutableStateOf(editingPost?.hideShareCount ?: false) }
@@ -863,6 +1314,25 @@ fun PostComposerSheet(
     var allowShare by remember(editingPost?.id) { mutableStateOf(editingPost?.allowShare ?: true) }
     var isProcessingImages by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val activeMentionQuery = remember(description) {
+        MentionAndPresenceUtils.findActiveMentionQuery(description)
+    }
+    val mentionSuggestions = remember(activeMentionQuery, candidateProfiles) {
+        val q = activeMentionQuery ?: return@remember emptyList()
+        val normQ = MentionAndPresenceUtils.normalizeUsername(q.query)
+        candidateProfiles
+            .asSequence()
+            .filter { it.username.isNotBlank() && !it.accountFrozen }
+            .filter {
+                normQ.isEmpty() ||
+                    MentionAndPresenceUtils.normalizeUsername(it.username).contains(normQ) ||
+                    it.displayName.lowercase().contains(normQ)
+            }
+            .distinctBy { MentionAndPresenceUtils.normalizeUsername(it.username) }
+            .take(6)
+            .toList()
+    }
 
     val multiPhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 6)
@@ -1108,8 +1578,9 @@ fun PostComposerSheet(
 
             OutlinedTextField(
                 value = description,
-                onValueChange = { if (it.length <= 1000) description = it },
+                onValueChange = { if (it.length <= 820) description = it },
                 label = { Text(strings.postDescriptionLabel) },
+                placeholder = { Text("Açıklama yaz veya @kullanıcıadı ile etiketle") },
                 minLines = 3,
                 maxLines = 5,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
@@ -1118,6 +1589,201 @@ fun PostComposerSheet(
                     .fillMaxWidth()
                     .testTag("post_description_input")
             )
+
+            if (activeMentionQuery != null && mentionSuggestions.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("post_mention_suggestions")
+                ) {
+                    items(mentionSuggestions, key = { it.uid }) { user ->
+                        val handle = MentionAndPresenceUtils.normalizeUsername(user.username)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = PrimaryBlue.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.30f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    description = MentionAndPresenceUtils.applyMentionSuggestion(
+                                        text = description,
+                                        query = activeMentionQuery,
+                                        insertHandle = user.username
+                                    ).take(820)
+                                    if (handle.isNotEmpty() && handle !in taggedHandles && taggedHandles.size < PostMetaUtils.MAX_TAGGED_USERS) {
+                                        taggedHandles.add(handle)
+                                    }
+                                }
+                                .testTag("post_mention_option_$handle")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                UserAvatar(
+                                    photoUrl = user.photoUrl,
+                                    displayName = user.displayName,
+                                    size = 22.dp
+                                )
+                                Text(
+                                    text = "@${user.username}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PrimaryBlue
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Kişi Etiketle card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AlternateEmail,
+                                contentDescription = null,
+                                tint = Turquoise,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Kişi Etiketle",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (taggedHandles.isEmpty()) "Gönderiye kişi ekle"
+                                    else "${taggedHandles.size}/${PostMetaUtils.MAX_TAGGED_USERS} kişi etiketlendi",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { showTagPicker = true },
+                            enabled = candidateProfiles.isNotEmpty(),
+                            modifier = Modifier.testTag("post_tag_people_button")
+                        ) {
+                            Text(if (taggedHandles.isEmpty()) "Seç" else "Düzenle")
+                        }
+                    }
+
+                    if (taggedHandles.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            taggedHandles.forEach { handle ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Turquoise.copy(alpha = 0.14f),
+                                    border = BorderStroke(0.8.dp, Turquoise.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { taggedHandles.remove(handle) }
+                                        .testTag("post_remove_tag_$handle")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "@$handle",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Turquoise
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Etiketi kaldır",
+                                            tint = Turquoise,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Profilde Sabitle switch card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isPinned) PrimaryBlue.copy(alpha = 0.09f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isPinned) PrimaryBlue.copy(alpha = 0.38f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { isPinned = !isPinned }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = null,
+                            tint = if (isPinned) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Profilde Sabitle",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Profil ızgarasında en üstte görünür",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = isPinned,
+                        onCheckedChange = { isPinned = it },
+                        modifier = Modifier.testTag("post_pin_switch")
+                    )
+                }
+            }
 
             PostControlsCard(
                 hideLikeCount = hideLikeCount,
@@ -1134,9 +1800,15 @@ fun PostComposerSheet(
 
             Button(
                 onClick = {
+                    val encodedDescription = PostMetaUtils.encodePostDescription(
+                        cleanDescription = description,
+                        isPinned = isPinned,
+                        taggedUsernames = taggedHandles.toList(),
+                        pinnedCommentIds = initialMeta.pinnedCommentIds
+                    )
                     onSave(
                         title,
-                        description,
+                        encodedDescription,
                         images.toList(),
                         hideLikeCount,
                         hideCommentCount,
@@ -1201,4 +1873,165 @@ fun PostComposerSheet(
             }
         )
     }
+
+    if (showTagPicker) {
+        PostTagUsersSheet(
+            candidateProfiles = candidateProfiles,
+            selectedHandles = taggedHandles.toSet(),
+            onToggleHandle = { handle ->
+                if (handle in taggedHandles) {
+                    taggedHandles.remove(handle)
+                } else if (taggedHandles.size < PostMetaUtils.MAX_TAGGED_USERS) {
+                    taggedHandles.add(handle)
+                }
+            },
+            onDismiss = { showTagPicker = false }
+        )
+    }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PostTagUsersSheet(
+    candidateProfiles: List<PublicProfile>,
+    selectedHandles: Set<String>,
+    onToggleHandle: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var searchQuery by remember { mutableStateOf("") }
+    val filtered = remember(candidateProfiles, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        candidateProfiles
+            .filter { it.username.isNotBlank() && !it.accountFrozen }
+            .filter {
+                q.isEmpty() ||
+                    it.username.lowercase().contains(q) ||
+                    it.displayName.lowercase().contains(q)
+            }
+            .distinctBy { MentionAndPresenceUtils.normalizeUsername(it.username) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        properties = imeAwareModalSheetProperties(),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        ImeDismissOnBackEffect()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Kişi Etiketle",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${selectedHandles.size}/${PostMetaUtils.MAX_TAGGED_USERS} kişi seçili",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("post_tag_picker_done")
+                ) {
+                    Text("Tamam", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Kullanıcı ara...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("post_tag_picker_search")
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items(filtered, key = { it.uid }) { user ->
+                    val handle = MentionAndPresenceUtils.normalizeUsername(user.username)
+                    val isSelected = handle in selectedHandles
+                    val canSelect = isSelected || selectedHandles.size < PostMetaUtils.MAX_TAGGED_USERS
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) PrimaryBlue.copy(alpha = 0.10f) else Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = canSelect) { onToggleHandle(handle) }
+                            .testTag("post_tag_picker_user_$handle")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                UserAvatar(
+                                    photoUrl = user.photoUrl,
+                                    displayName = user.displayName,
+                                    size = 38.dp
+                                )
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = user.displayName.ifBlank { user.username },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        VerifiedAccountBadge(username = user.username, iconSize = 14.dp)
+                                    }
+                                    Text(
+                                        text = "@${user.username}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Seçili",
+                                    tint = PrimaryBlue,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

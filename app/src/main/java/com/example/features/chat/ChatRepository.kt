@@ -13,6 +13,7 @@ import com.example.core.model.StatusStory
 import com.example.core.model.StatusType
 import com.example.core.model.safeEnum
 import com.example.core.util.GroupInviteUtils
+import com.example.core.util.PostMetaUtils
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -470,7 +471,7 @@ class ChatRepository(
                 "sharedPostAuthorName" to sharedPost?.authorDisplayName?.ifBlank { sharedPost.authorUsername }?.take(60),
                 "sharedPostAuthorUsername" to sharedPost?.authorUsername?.takeIf { it.isNotBlank() }?.take(60),
                 "sharedPostTitle" to sharedPost?.title?.takeIf { it.isNotBlank() }?.take(140),
-                "sharedPostDescription" to sharedPost?.description?.takeIf { it.isNotBlank() }?.take(1000),
+                "sharedPostDescription" to sharedPost?.description?.let { PostMetaUtils.cleanDescription(it) }?.takeIf { it.isNotBlank() }?.take(1000),
                 "sharedPostImageUrl" to sharedPost?.imageUrls?.firstOrNull()?.takeIf { it.isNotBlank() && it.length <= 350000 },
                 "sharedProfileUid" to sharedProfile?.uid?.takeIf { it.isNotBlank() }?.take(128),
                 "sharedProfileUsername" to sharedProfile?.username?.takeIf { it.isNotBlank() }?.take(60),

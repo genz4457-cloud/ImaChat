@@ -1234,6 +1234,7 @@ private fun StatusStoryOverlaysLayer(
         story.overlays.forEach { item ->
             val isEmoji = item.kind == "EMOJI"
             val isGif = item.kind == "GIF"
+            val isMention = item.kind == "MENTION"
             val itemTextColor = parseColorSafe(item.textColorHex, Color.White)
             val itemBgColor = if (item.bgColorHex == "TRANSPARENT" || item.bgColorHex.isBlank()) {
                 Color.Transparent
@@ -1258,8 +1259,18 @@ private fun StatusStoryOverlaysLayer(
                             translationX = overlayX * canvasWidthPx,
                             translationY = overlayY * canvasHeightPx
                         )
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isEmoji || isGif) Color.Transparent else itemBgColor)
+                        .clip(if (isMention) RoundedCornerShape(50) else RoundedCornerShape(14.dp))
+                        .then(
+                            when {
+                                isEmoji || isGif -> Modifier.background(Color.Transparent)
+                                isMention -> Modifier.background(
+                                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                        listOf(PrimaryBlue, Turquoise.copy(alpha = 0.92f))
+                                    )
+                                )
+                                else -> Modifier.background(itemBgColor)
+                            }
+                        )
                         .padding(
                             horizontal = if (isEmoji || isGif) 4.dp else 14.dp,
                             vertical = if (isEmoji || isGif) 4.dp else 8.dp
@@ -1280,6 +1291,15 @@ private fun StatusStoryOverlaysLayer(
                             Text(
                                 text = item.text,
                                 fontSize = item.fontSizeSp.toInt().coerceIn(24, 60).sp
+                            )
+                        }
+                        isMention -> {
+                            Text(
+                                text = "@${item.text.trim().removePrefix("@")}",
+                                color = Color.White,
+                                fontSize = item.fontSizeSp.toInt().coerceIn(14, 28).sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
                         }
                         else -> {

@@ -118,6 +118,45 @@ class ChatViewModel(
         }
     }
 
+    fun sendStatusTagMessages(
+        senderProfile: PublicProfile,
+        taggedProfiles: List<PublicProfile>,
+        story: StatusStory
+    ) {
+        val uniqueTargets = taggedProfiles
+            .filter { it.uid.isNotBlank() && it.uid != currentUserId && !it.accountFrozen }
+            .distinctBy { it.uid }
+        if (uniqueTargets.isEmpty()) return
+        viewModelScope.launch {
+            var sentCount = 0
+            uniqueTargets.forEach { target ->
+                val chatId = chatRepository.getOrCreateDirectChat(senderProfile, target).getOrNull()
+                    ?: return@forEach
+                val room = ChatRoom(
+                    id = chatId,
+                    chatType = com.example.core.model.ChatType.DIRECT.name,
+                    memberUids = listOf(currentUserId, target.uid).distinct()
+                )
+                val note = "Seni durumuna etiketledi (@${target.username.ifBlank { target.displayName }})"
+                val sendRes = chatRepository.sendMessage(
+                    chatRoom = room,
+                    senderProfile = senderProfile,
+                    text = note,
+                    messageType = MessageType.STATUS_SHARE,
+                    sharedStatus = story
+                )
+                if (sendRes.isSuccess) sentCount++
+            }
+            if (sentCount > 0) {
+                _actionFeedback.value = if (sentCount == 1) {
+                    "Etiketlenen kişiye durum mesajı gönderildi."
+                } else {
+                    "$sentCount etiketlenen kişiye durum mesajı gönderildi."
+                }
+            }
+        }
+    }
+
     fun startSelfChat(
         currentProfile: PublicProfile,
         defaultTitle: String = "Siz",

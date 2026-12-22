@@ -89,10 +89,18 @@ class SpecialDayResolverTest {
     }
 
     @Test
-    fun `new year theme is active only on dec 31 and jan 1 and off on jan 2`() {
+    fun `new year theme is active on dec 30 dec 31 jan 1 and jan 2 every year`() {
+        val dec29 = SpecialDayResolver.resolveForDate(2026, 12, 29)
+        assertNull(dec29)
+        assertFalse(SpecialDayResolver.isNewYearSnowThemeDate(12, 29))
+        assertNull(SpecialDayResolver.headerBadgeLabel(2026, 12, 29))
+
         val dec30 = SpecialDayResolver.resolveForDate(2026, 12, 30)
-        assertNull(dec30)
-        assertFalse(SpecialDayResolver.isNewYearSnowThemeDate(12, 30))
+        assertNotNull(dec30)
+        assertEquals(SpecialDayKind.NEW_YEAR, dec30?.kind)
+        assertTrue(dec30?.message?.contains("Mutlu Yıllar!") == true)
+        assertTrue(SpecialDayResolver.isNewYearSnowThemeDate(12, 30))
+        assertEquals("🎄 2027", SpecialDayResolver.headerBadgeLabel(2026, 12, 30)?.first)
 
         val dec31 = SpecialDayResolver.resolveForDate(2026, 12, 31)
         assertNotNull(dec31)
@@ -109,9 +117,16 @@ class SpecialDayResolverTest {
         assertEquals("🎄 2027", SpecialDayResolver.headerBadgeLabel(2027, 1, 1)?.first)
 
         val jan2 = SpecialDayResolver.resolveForDate(2027, 1, 2)
-        assertNull(jan2)
-        assertFalse(SpecialDayResolver.isNewYearSnowThemeDate(1, 2))
-        assertNull(SpecialDayResolver.headerBadgeLabel(2027, 1, 2))
+        assertNotNull(jan2)
+        assertEquals(SpecialDayKind.NEW_YEAR, jan2?.kind)
+        assertTrue(jan2?.message?.contains("Mutlu Yıllar!") == true)
+        assertTrue(SpecialDayResolver.isNewYearSnowThemeDate(1, 2))
+        assertEquals("🎄 2027", SpecialDayResolver.headerBadgeLabel(2027, 1, 2)?.first)
+
+        val jan3 = SpecialDayResolver.resolveForDate(2027, 1, 3)
+        assertNull(jan3)
+        assertFalse(SpecialDayResolver.isNewYearSnowThemeDate(1, 3))
+        assertNull(SpecialDayResolver.headerBadgeLabel(2027, 1, 3))
     }
 
     @Test

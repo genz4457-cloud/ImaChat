@@ -13,6 +13,7 @@ import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
 import com.example.core.model.SavedPostItem
 import com.example.core.model.UserAccount
+import com.example.core.util.PostMetaUtils
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -312,6 +313,28 @@ class ProfileFollowRepository(
         }
     }
 
+    suspend fun updatePostDescriptionMeta(
+        postId: String,
+        encodedDescription: String
+    ): Result<Unit> {
+        val path = "posts/$postId"
+        return try {
+            requireUid()
+            db.document(path).update(
+                mapOf(
+                    "description" to encodedDescription.take(PostMetaUtils.MAX_DESCRIPTION_LENGTH),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun togglePostLike(post: ProfilePost, liker: PublicProfile): Result<Boolean> {
         val uid = requireUid()
         val postRef = db.collection("posts").document(post.id)
@@ -426,7 +449,7 @@ class ProfileFollowRepository(
                             "actorPhotoUrl" to commenter.photoUrl.takeIf { it.length <= 350000 }.orEmpty(),
                             "type" to NotificationType.POST_COMMENT.name,
                             "title" to "Gönderine yorum yapıldı",
-                            "body" to "@$cleanUsername: ${cleanText.take(140)}".take(300),
+                            "body" to "@$cleanUsername: ${PostMetaUtils.parseCommentText(cleanText).displayText.take(140)}".take(300),
                             "targetId" to post.id.take(128),
                             "read" to false,
                             "createdAt" to FieldValue.serverTimestamp()
@@ -510,7 +533,7 @@ class ProfileFollowRepository(
                     "authorDisplayName" to post.authorDisplayName.ifBlank { post.authorUsername }.ifBlank { "Kullanıcı" }.take(60),
                     "authorPhotoUrl" to post.authorPhotoUrl.takeIf { it.length <= 350000 }.orEmpty(),
                     "title" to post.title.take(140),
-                    "description" to post.description.take(1000),
+                    "description" to PostMetaUtils.cleanDescription(post.description).take(1000),
                     "coverImageUrl" to cover,
                     "savedAt" to FieldValue.serverTimestamp()
                 )

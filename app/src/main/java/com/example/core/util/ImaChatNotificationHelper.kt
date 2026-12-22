@@ -285,6 +285,37 @@ object ImaChatNotificationHelper {
         }
     }
 
+    private const val KEY_MENTION_EVERYONE_ENABLED = "mention_everyone_enabled"
+    private const val KEY_CACHED_USERNAME_PREFIX = "cached_username_"
+
+    fun setMentionEveryoneEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_MENTION_EVERYONE_ENABLED, enabled)
+            .apply()
+    }
+
+    fun isMentionEveryoneEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MENTION_EVERYONE_ENABLED, true)
+    }
+
+    fun setCachedUsername(context: Context, uid: String, username: String) {
+        if (uid.isBlank()) return
+        val clean = username.trim().removePrefix("@")
+        context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("$KEY_CACHED_USERNAME_PREFIX$uid", clean)
+            .apply()
+    }
+
+    fun getCachedUsername(context: Context, uid: String): String {
+        if (uid.isBlank()) return ""
+        return context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("$KEY_CACHED_USERNAME_PREFIX$uid", "")
+            .orEmpty()
+    }
+
     @Synchronized
     fun dispatchIncomingChatNotifications(
         context: Context,
@@ -296,6 +327,8 @@ object ImaChatNotificationHelper {
         isAppInForeground: Boolean,
         msgNotificationsEnabled: Boolean = true,
         groupNotificationsEnabled: Boolean = true,
+        mentionEveryoneEnabled: Boolean = isMentionEveryoneEnabled(context),
+        currentUsername: String = getCachedUsername(context, currentUid),
         soundEnabled: Boolean = true,
         vibrateEnabled: Boolean = true,
         sessionStartMs: Long,
@@ -335,6 +368,8 @@ object ImaChatNotificationHelper {
                 isAppInForeground = isAppInForeground,
                 msgNotificationsEnabled = msgNotificationsEnabled,
                 groupNotificationsEnabled = groupNotificationsEnabled,
+                mentionEveryoneEnabled = mentionEveryoneEnabled,
+                currentUsername = currentUsername,
                 sessionStartMs = sessionStartMs,
                 prevFingerprint = prevFingerprint,
                 prevTs = prevTs
@@ -393,6 +428,8 @@ object ImaChatNotificationHelper {
         isAppInForeground: Boolean,
         msgNotificationsEnabled: Boolean = true,
         groupNotificationsEnabled: Boolean = true,
+        mentionEveryoneEnabled: Boolean = true,
+        currentUsername: String = "",
         sessionStartMs: Long,
         prevFingerprint: String? = null,
         prevTs: Long = -1L
@@ -414,25 +451,51 @@ object ImaChatNotificationHelper {
         val isBlocked = !isGroup && otherUid != null && otherUid in blockedUids
         val isMuted = currentUid in room.mutedByUids
         val isHidden = currentUid in room.hiddenByUids
-        val isSettingDisabled = if (isGroup) !groupNotificationsEnabled else !msgNotificationsEnabled
         val isViewingThisChat = isAppInForeground && activeOpenChatId == chatId
         val isOlderThanPrevious = prevTs > 0L && lastMsgMs in 1L until prevTs
 
-        if (isPreExistingInitialSync || isSelfOrEmpty || isBlocked || isMuted || isHidden || isSettingDisabled || isViewingThisChat || isOlderThanPrevious) {
+        val resolvedMyUsername = currentUsername.trim()
+            .ifBlank { directoryProfiles.firstOrNull { it.uid == currentUid }?.username.orEmpty() }
+            .ifBlank { (room.memberSummaries[currentUid]?.get("username") as? String).orEmpty() }
+        val isDirectlyMentioned = resolvedMyUsername.isNotBlank() &&
+            MentionAndPresenceUtils.containsMentionOfUser(messageText, resolvedMyUsername)
+        val isEveryoneMentioned = isGroup && MentionAndPresenceUtils.containsEveryoneMention(messageText)
+
+        if (isPreExistingInitialSync || isSelfOrEmpty || isBlocked || isHidden || isViewingThisChat || isOlderThanPrevious) {
             return null
+        }
+
+        // Priority handling for direct @username mention and @herkes mention in groups
+        if (isGroup) {
+            if (!isDirectlyMentioned) {
+                if (isEveryoneMentioned && !mentionEveryoneEnabled) {
+                    return null
+                }
+                if (isMuted) return null
+                if (!groupNotificationsEnabled && !isEveryoneMentioned) return null
+            }
+        } else {
+            if (isMuted || !msgNotificationsEnabled) return null
         }
 
         val senderName = resolveSenderDisplayName(room, senderId, directoryProfiles)
         return if (isGroup) {
+            val groupLabel = room.groupName.ifBlank { "Grup Sohbeti" }
+            val title = when {
+                isDirectlyMentioned -> "$groupLabel • Senden bahsedildi"
+                isEveryoneMentioned -> "$groupLabel • @herkes"
+                else -> groupLabel
+            }
             IncomingChatNotificationCandidate(
                 chatId = chatId,
-                title = room.groupName.ifBlank { "Grup Sohbeti" },
+                title = title,
                 body = "$senderName: $messageText"
             )
         } else {
+            val title = if (isDirectlyMentioned) "$senderName • Senden bahsedildi" else senderName
             IncomingChatNotificationCandidate(
                 chatId = chatId,
-                title = senderName,
+                title = title,
                 body = messageText
             )
         }

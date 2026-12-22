@@ -124,6 +124,7 @@ internal val OVERLAY_PILL_BG_OPTIONS = listOf(
 internal fun StatusTextOverlayEditorSheet(
     initialItem: StatusOverlayItem?,
     previewBgColorHex: String,
+    candidateProfiles: List<com.example.core.model.PublicProfile> = emptyList(),
     onSave: (StatusOverlayItem) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -212,7 +213,7 @@ internal fun StatusTextOverlayEditorSheet(
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it.take(400) },
-                label = { Text("Metninizi yazın") },
+                label = { Text("Metninizi yazın (@kullanici ile etiketleyin)") },
                 maxLines = 4,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Default),
                 shape = RoundedCornerShape(14.dp),
@@ -220,6 +221,46 @@ internal fun StatusTextOverlayEditorSheet(
                     .fillMaxWidth()
                     .testTag("status_overlay_text_input")
             )
+
+            val activeMention = remember(text) {
+                com.example.core.util.MentionAndPresenceUtils.findActiveMentionQuery(text)
+            }
+            val mentionSuggestions = remember(activeMention, candidateProfiles) {
+                val q = activeMention?.query?.lowercase() ?: return@remember emptyList()
+                candidateProfiles.filter { p ->
+                    p.username.isNotBlank() && (
+                        q.isEmpty() ||
+                            p.username.lowercase().contains(q) ||
+                            p.displayName.lowercase().contains(q)
+                        )
+                }.take(8)
+            }
+            if (activeMention != null && mentionSuggestions.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    mentionSuggestions.forEach { user ->
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                text = com.example.core.util.MentionAndPresenceUtils
+                                    .applyMentionSuggestion(text, activeMention, user.username)
+                                    .take(400)
+                            },
+                            label = {
+                                Text(
+                                    text = "@${user.username}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PrimaryBlue
+                                )
+                            }
+                        )
+                    }
+                }
+            }
 
             Surface(
                 shape = RoundedCornerShape(16.dp),

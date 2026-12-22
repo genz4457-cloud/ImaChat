@@ -76,6 +76,7 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
@@ -218,6 +219,7 @@ import com.example.core.util.GifStudioUtils
 import com.example.core.util.GroupInviteUtils
 import com.example.core.util.LocalAppearanceState
 import com.example.core.util.MediaUtils
+import com.example.core.util.MentionAndPresenceUtils
 import com.example.core.util.ThemePreferences
 import com.example.core.util.VoicePlayerHelper
 import com.example.core.util.VoiceRecorderHelper
@@ -735,13 +737,14 @@ fun ChatDetailScreen(
         isLeftGroupMember -> "Gruptan ayrıldınız • Salt okunur"
         othersTyping -> strings.typing
         isSelfChat -> strings.selfChatSubtitle
-        room?.chatType == ChatType.GROUP.name -> "Bilgi ve ayarlar için dokunun"
+        room?.chatType == ChatType.GROUP.name -> "${room.memberUids.size} üye • Bilgi için dokunun"
         otherProfile != null -> {
-            if (otherProfile.onlineNow) strings.online
+            if (MentionAndPresenceUtils.isProfileActiveNow(otherProfile)) strings.online
             else DateFormatUtils.formatLastSeen(otherProfile.lastSeen)
         }
         else -> ""
     }
+    val isOtherOnline = isDirectChat && MentionAndPresenceUtils.isProfileActiveNow(otherProfile) && !othersTyping
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -930,6 +933,7 @@ fun ChatDetailScreen(
                                     Text(
                                         text = headerTitle,
                                         style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
@@ -940,11 +944,27 @@ fun ChatDetailScreen(
                                     )
                                 }
                                 if (headerSubtitle.isNotEmpty()) {
-                                    Text(
-                                        text = headerSubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (othersTyping) Turquoise else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (isOtherOnline) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Turquoise)
+                                            )
+                                        }
+                                        Text(
+                                            text = headerSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = if (othersTyping || isOtherOnline) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (othersTyping || isOtherOnline) Turquoise else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1120,6 +1140,10 @@ fun ChatDetailScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+            HorizontalDivider(
+                thickness = 0.8.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+            )
             AnimatedVisibility(visible = showSearchBar) {
                 val filteredCount = if (messagesState is UiState.Success) {
                     ChatMessageSearchHelper.filterMessages(
@@ -1716,60 +1740,79 @@ fun ChatDetailScreen(
                 // Reply or Edit bar
                 AnimatedVisibility(visible = replyTarget != null || editingMessage != null) {
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = PrimaryBlue.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.18f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .width(3.dp)
-                                    .height(34.dp)
-                                    .background(PrimaryBlue, RoundedCornerShape(2.dp))
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (editingMessage != null) "Mesajı düzenle" else "${replyTarget?.senderName} yanıtlanıyor",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = PrimaryBlue
-                                )
-                                val replyPreviewText = editingMessage?.text ?: replyTarget?.let { target ->
-                                    target.text.ifBlank {
-                                        when (target.messageType) {
-                                            MessageType.IMAGE.name -> "📷 ${strings.photo}"
-                                            MessageType.VIDEO.name -> "🎥 ${strings.video}"
-                                            MessageType.AUDIO.name -> "🎤 Sesli mesaj"
-                                            MessageType.FILE.name -> "📎 ${target.mediaName.ifBlank { strings.file }}"
-                                            MessageType.POLL.name -> "📊 ${target.pollQuestion}"
-                                            MessageType.LOCATION.name -> "📍 ${target.locationTitle.ifBlank { strings.location }}"
-                                            MessageType.GIF.name -> "🎞️ GIF"
-                                            MessageType.STATUS_SHARE.name -> "📖 Paylaşılan durum"
-                                            MessageType.STATUS_REPLY.name -> "💬 Durum yanıtı"
-                                            MessageType.POST_SHARE.name -> "🖼️ Paylaşılan gönderi"
-                                            MessageType.PROFILE_SHARE.name -> "👤 Paylaşılan profil"
-                                            MessageType.CALL.name -> "📞 ${target.text.ifBlank { "Sesli arama" }}"
-                                            else -> ""
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(PrimaryBlue.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (editingMessage != null) Icons.Rounded.Edit else Icons.AutoMirrored.Rounded.Reply,
+                                        contentDescription = null,
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (editingMessage != null) "Mesajı düzenle" else "${replyTarget?.senderName} yanıtlanıyor",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PrimaryBlue
+                                    )
+                                    val replyPreviewText = editingMessage?.text ?: replyTarget?.let { target ->
+                                        target.text.ifBlank {
+                                            when (target.messageType) {
+                                                MessageType.IMAGE.name -> "📷 ${strings.photo}"
+                                                MessageType.VIDEO.name -> "🎥 ${strings.video}"
+                                                MessageType.AUDIO.name -> "🎤 Sesli mesaj"
+                                                MessageType.FILE.name -> "📎 ${target.mediaName.ifBlank { strings.file }}"
+                                                MessageType.POLL.name -> "📊 ${target.pollQuestion}"
+                                                MessageType.LOCATION.name -> "📍 ${target.locationTitle.ifBlank { strings.location }}"
+                                                MessageType.GIF.name -> "🎞️ GIF"
+                                                MessageType.STATUS_SHARE.name -> "📖 Paylaşılan durum"
+                                                MessageType.STATUS_REPLY.name -> "💬 Durum yanıtı"
+                                                MessageType.POST_SHARE.name -> "🖼️ Paylaşılan gönderi"
+                                                MessageType.PROFILE_SHARE.name -> "👤 Paylaşılan profil"
+                                                MessageType.CALL.name -> "📞 ${target.text.ifBlank { "Sesli arama" }}"
+                                                else -> ""
+                                            }
                                         }
-                                    }
-                                } ?: ""
-                                Text(
-                                    text = replyPreviewText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = {
-                                replyTarget = null
-                                editingMessage = null
-                                inputText = ""
-                            }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "İptal")
+                                    } ?: ""
+                                    Text(
+                                        text = replyPreviewText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    replyTarget = null
+                                    editingMessage = null
+                                    inputText = ""
+                                }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "İptal", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
@@ -1778,7 +1821,7 @@ fun ChatDetailScreen(
                 // Input bar
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 4.dp,
+                    shadowElevation = 6.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1786,10 +1829,162 @@ fun ChatDetailScreen(
                             .fillMaxWidth()
                             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                     ) {
+                        val activeMentionQuery = remember(inputText) {
+                            MentionAndPresenceUtils.findActiveMentionQuery(inputText)
+                        }
+                        val mentionCandidates = remember(activeMentionQuery, room, directoryProfiles, uid, isDirectChat, otherProfile) {
+                            if (activeMentionQuery == null) {
+                                emptyList()
+                            } else {
+                                val normalizedQuery = MentionAndPresenceUtils.normalizeUsername(activeMentionQuery.query)
+                                val baseProfiles = if (room?.chatType == ChatType.GROUP.name) {
+                                    room.memberUids
+                                        .filter { it != uid }
+                                        .mapNotNull { memberUid ->
+                                            directoryProfiles.firstOrNull { it.uid == memberUid }
+                                        }
+                                } else if (isDirectChat && otherProfile != null && otherProfile.uid != uid) {
+                                    listOf(otherProfile)
+                                } else {
+                                    emptyList()
+                                }
+                                baseProfiles
+                                    .filter { it.username.isNotBlank() }
+                                    .filter { profile ->
+                                        normalizedQuery.isEmpty() ||
+                                            MentionAndPresenceUtils.normalizeUsername(profile.username).contains(normalizedQuery) ||
+                                            profile.displayName.lowercase(java.util.Locale.forLanguageTag("tr-TR")).contains(normalizedQuery)
+                                    }
+                                    .distinctBy { it.uid }
+                                    .take(6)
+                            }
+                        }
+                        val showEveryoneOption = remember(activeMentionQuery, room) {
+                            if (activeMentionQuery == null || room?.chatType != ChatType.GROUP.name) {
+                                false
+                            } else {
+                                val q = MentionAndPresenceUtils.normalizeUsername(activeMentionQuery.query)
+                                q.isEmpty() || "herkes".startsWith(q) || "everyone".startsWith(q)
+                            }
+                        }
+                        AnimatedVisibility(visible = activeMentionQuery != null && (showEveryoneOption || mentionCandidates.isNotEmpty())) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .testTag("mention_suggestions_panel")
+                            ) {
+                                if (showEveryoneOption && activeMentionQuery != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clickable {
+                                                inputText = MentionAndPresenceUtils.applyMentionSuggestion(
+                                                    text = inputText,
+                                                    query = activeMentionQuery,
+                                                    insertHandle = "herkes"
+                                                )
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            .testTag("mention_suggestion_herkes"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = PrimaryBlue.copy(alpha = 0.14f),
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Campaign,
+                                                    contentDescription = null,
+                                                    tint = PrimaryBlue,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "@herkes",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PrimaryBlue
+                                            )
+                                            Text(
+                                                text = "Gruptaki herkese bildirim gönder",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (mentionCandidates.isNotEmpty()) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        )
+                                    }
+                                }
+                                mentionCandidates.forEachIndexed { idx, candidate ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clickable {
+                                                activeMentionQuery?.let { query ->
+                                                    inputText = MentionAndPresenceUtils.applyMentionSuggestion(
+                                                        text = inputText,
+                                                        query = query,
+                                                        insertHandle = candidate.username
+                                                    )
+                                                }
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                            .testTag("mention_suggestion_${candidate.username}"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        UserAvatar(
+                                            photoUrl = candidate.photoUrl,
+                                            displayName = candidate.displayName.ifBlank { candidate.username },
+                                            size = 32.dp,
+                                            isOnline = MentionAndPresenceUtils.isProfileActiveNow(candidate)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = candidate.displayName.ifBlank { candidate.username },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "@${candidate.username}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(
+                            thickness = 0.8.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
@@ -2079,46 +2274,102 @@ fun ChatDetailScreen(
     }
 
     if (showAttachmentSheet) {
-        ModalBottomSheet(onDismissRequest = { showAttachmentSheet = false }) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Text("Paylaşım Seç", style = MaterialTheme.typography.titleLarge)
-                Spacer(modifier = Modifier.height(16.dp))
+        ModalBottomSheet(
+            onDismissRequest = { showAttachmentSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AttachmentOption(Icons.Rounded.PhotoLibrary, strings.photo, listOf(PrimaryBlue, Turquoise)) {
+                    Column {
+                        Text(
+                            text = "Paylaşım Seç",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Sohbete medya, dosya veya etkileşim ekleyin",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { showAttachmentSheet = false }) {
+                        Icon(Icons.Rounded.Close, contentDescription = strings.close)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AttachmentOption(
+                        icon = Icons.Rounded.PhotoLibrary,
+                        label = strings.photo,
+                        accentColor = PrimaryBlue,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         showAttachmentSheet = false
                         imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }
-                    AttachmentOption(Icons.Rounded.VideoLibrary, strings.video, listOf(PurpleAccent, Color(0xFFE056FD))) {
+                    AttachmentOption(
+                        icon = Icons.Rounded.VideoLibrary,
+                        label = strings.video,
+                        accentColor = PurpleAccent,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         showAttachmentSheet = false
                         videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                     }
-                    AttachmentOption(Icons.Rounded.FolderOpen, strings.file, listOf(Turquoise, Color(0xFF10B981))) {
+                    AttachmentOption(
+                        icon = Icons.Rounded.FolderOpen,
+                        label = strings.file,
+                        accentColor = Color(0xFF0E9F8E),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         showAttachmentSheet = false
                         filePicker.launch(arrayOf("*/*"))
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AttachmentOption(Icons.Rounded.GifBox, "GIF", listOf(PurpleAccent, PrimaryBlue)) {
+                    AttachmentOption(
+                        icon = Icons.Rounded.GifBox,
+                        label = "GIF",
+                        accentColor = Color(0xFF5468D4),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         showAttachmentSheet = false
                         showGifSheet = true
                     }
-                    AttachmentOption(Icons.Rounded.LocationOn, strings.location, listOf(Color(0xFF10B981), Turquoise)) {
+                    AttachmentOption(
+                        icon = Icons.Rounded.LocationOn,
+                        label = strings.location,
+                        accentColor = Color(0xFF0EA5E9),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         showAttachmentSheet = false
                         showLocationSheet = true
                     }
-                    AttachmentOption(Icons.Rounded.Poll, strings.poll, listOf(Color(0xFF6366F1), PrimaryBlue)) {
+                    AttachmentOption(
+                        icon = Icons.Rounded.Poll,
+                        label = strings.poll,
+                        accentColor = Color(0xFF6366F1),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         showAttachmentSheet = false
                         showPollDialog = true
                     }
                 }
-                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }
@@ -2452,9 +2703,30 @@ fun ChatDetailScreen(
         }
         val sheetScrollState = rememberScrollState()
 
+        var memberSearchQuery by remember(room.id) { mutableStateOf("") }
+        val filteredMemberUids = remember(room.memberUids, memberSearchQuery, directoryProfiles) {
+            val q = memberSearchQuery.trim().lowercase()
+            if (q.isEmpty()) room.memberUids
+            else room.memberUids.filter { memberUid ->
+                val p = directoryProfiles.firstOrNull { it.uid == memberUid }
+                val name = (p?.displayName ?: (room.memberSummaries[memberUid]?.get("displayName") as? String) ?: "").lowercase()
+                val username = (p?.username ?: (room.memberSummaries[memberUid]?.get("username") as? String) ?: "").lowercase()
+                name.contains(q) || username.contains(q)
+            }
+        }
+        val filteredNonMembers = remember(nonMembers, memberSearchQuery) {
+            val q = memberSearchQuery.trim().lowercase()
+            if (q.isEmpty()) nonMembers.take(8)
+            else nonMembers.filter {
+                it.displayName.lowercase().contains(q) || it.username.lowercase().contains(q)
+            }
+        }
+        val adminCount = room.adminUids.count { it in room.memberUids }.coerceAtLeast(1)
+
         ModalBottomSheet(
             onDismissRequest = { showGroupMembersSheet = false },
-            properties = imeAwareModalSheetProperties()
+            properties = imeAwareModalSheetProperties(),
+            containerColor = MaterialTheme.colorScheme.background
         ) {
             ImeDismissOnBackEffect()
             Column(
@@ -2462,297 +2734,497 @@ fun ChatDetailScreen(
                     .fillMaxWidth()
                     .verticalScrollbar(sheetScrollState)
                     .verticalScroll(sheetScrollState)
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                // Hero Group Card
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.2f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box {
-                        UserAvatar(
-                            photoUrl = editPhotoUrl.ifBlank { room.groupPhotoUrl },
-                            displayName = room.groupName.ifBlank { "Grup" },
-                            size = 68.dp
-                        )
-                        if (isAdmin) {
-                            Surface(
-                                onClick = {
-                                    groupPhotoPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        PrimaryBlue.copy(alpha = 0.08f),
+                                        Turquoise.copy(alpha = 0.06f),
+                                        Color.Transparent
                                     )
-                                },
-                                shape = CircleShape,
-                                color = PrimaryBlue,
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(26.dp)
+                                )
+                            )
+                            .padding(16.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AddAPhoto,
-                                        contentDescription = strings.groupPhotoSelect,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                                Box {
+                                    Surface(
+                                        shape = CircleShape,
+                                        border = BorderStroke(
+                                            2.dp,
+                                            Brush.linearGradient(listOf(PrimaryBlue, Turquoise))
+                                        ),
+                                        color = Color.Transparent,
+                                        modifier = Modifier.size(72.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            UserAvatar(
+                                                photoUrl = editPhotoUrl.ifBlank { room.groupPhotoUrl },
+                                                displayName = room.groupName.ifBlank { "Grup" },
+                                                size = 64.dp
+                                            )
+                                        }
+                                    }
+                                    if (isAdmin) {
+                                        Surface(
+                                            onClick = {
+                                                groupPhotoPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            shape = CircleShape,
+                                            color = PrimaryBlue,
+                                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .size(28.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AddAPhoto,
+                                                    contentDescription = strings.groupPhotoSelect,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = room.groupName.ifBlank { "Grup Sohbeti" },
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = PrimaryBlue.copy(alpha = 0.12f)
+                                        ) {
+                                            Text(
+                                                text = "${room.memberUids.size} üye",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PrimaryBlue,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = Turquoise.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = "$adminCount yönetici",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Turquoise,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (isAdmin) {
+                                    IconButton(onClick = { isEditingInfo = !isEditingInfo }) {
+                                        Icon(
+                                            imageVector = if (isEditingInfo) Icons.Rounded.Close else Icons.Rounded.Edit,
+                                            contentDescription = strings.edit,
+                                            tint = PrimaryBlue
+                                        )
+                                    }
+                                }
+                            }
+                            if (room.groupDescription.isNotBlank()) {
+                                Text(
+                                    text = room.groupDescription,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = room.groupName.ifBlank { "Grup Sohbeti" },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${room.memberUids.size} üye",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (room.groupDescription.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = room.groupDescription,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                }
+
+                // Quick Actions Strip
+                if (!isLeftGroupMember) {
+                    val canCall = !room.onlyAdminsCanCall || isGroupAdmin
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onStartGroupCall != null) {
+                            GroupQuickActionTile(
+                                icon = Icons.Rounded.Call,
+                                label = "Sesli",
+                                accentColor = PrimaryBlue,
+                                enabled = canCall,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    showGroupMembersSheet = false
+                                    onStartGroupCall(room, CallMediaType.AUDIO)
+                                }
+                            )
+                            GroupQuickActionTile(
+                                icon = Icons.Rounded.Videocam,
+                                label = "Görüntülü",
+                                accentColor = PurpleAccent,
+                                enabled = canCall,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    showGroupMembersSheet = false
+                                    onStartGroupCall(room, CallMediaType.VIDEO)
+                                }
                             )
                         }
-                    }
-                    if (isAdmin) {
-                        IconButton(onClick = { isEditingInfo = !isEditingInfo }) {
-                            Icon(
-                                imageVector = if (isEditingInfo) Icons.Rounded.Close else Icons.Rounded.Edit,
-                                contentDescription = strings.edit,
-                                tint = PrimaryBlue
-                            )
-                        }
+                        GroupQuickActionTile(
+                            icon = Icons.Rounded.Search,
+                            label = "Ara",
+                            accentColor = Color(0xFF0EA5E9),
+                            enabled = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                showGroupMembersSheet = false
+                                showSearchBar = true
+                            }
+                        )
+                        GroupQuickActionTile(
+                            icon = Icons.Rounded.Wallpaper,
+                            label = "Tema",
+                            accentColor = Turquoise,
+                            enabled = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                showGroupMembersSheet = false
+                                showBackgroundSheet = true
+                            }
+                        )
                     }
                 }
 
                 AnimatedVisibility(visible = isAdmin && isEditingInfo) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        OutlinedTextField(
-                            value = editName,
-                            onValueChange = { editName = it.take(80) },
-                            label = { Text(strings.groupName) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = editDescription,
-                            onValueChange = { editDescription = it.take(300) },
-                            label = { Text(strings.groupDescriptionLabel) },
-                            maxLines = 3,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    groupPhotoPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.photo, maxLines = 1)
-                            }
-                            Button(
-                                onClick = {
-                                    chatViewModel.updateGroupDetails(room, editName, editDescription, editPhotoUrl)
-                                    isEditingInfo = false
-                                },
-                                enabled = editName.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(strings.save)
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isAdmin) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                Text(
-                                    text = strings.everyoneCanMessage,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = strings.everyoneCanMessageSub,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = !room.onlyAdminsCanMessage,
-                                onCheckedChange = { everyoneAllowed ->
-                                    chatViewModel.setOnlyAdminsCanMessage(room, !everyoneAllowed)
+                            OutlinedTextField(
+                                value = editName,
+                                onValueChange = { editName = it.take(80) },
+                                label = { Text(strings.groupName) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = editDescription,
+                                onValueChange = { editDescription = it.take(300) },
+                                label = { Text(strings.groupDescriptionLabel) },
+                                maxLines = 3,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        groupPhotoPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(strings.photo, maxLines = 1)
                                 }
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AdminPanelSettings,
-                                contentDescription = null,
-                                tint = if (room.onlyAdminsCanMessage) ErrorRed else Turquoise,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = if (room.onlyAdminsCanMessage) {
-                                    strings.onlyAdminsCanMessageNotice
-                                } else {
-                                    strings.everyoneCanMessage
-                                },
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                                Button(
+                                    onClick = {
+                                        chatViewModel.updateGroupDetails(room, editName, editDescription, editPhotoUrl)
+                                        isEditingInfo = false
+                                    },
+                                    enabled = editName.isNotBlank(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(strings.save)
+                                }
+                            }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                // Grouped Group Settings Section
+                Text(
+                    text = "GRUP AYARLARI",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.padding(start = 6.dp, top = 2.dp)
+                )
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (isGroupAdmin) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (isAdmin) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f).padding(end = 10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(PrimaryBlue.copy(alpha = 0.13f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AdminPanelSettings,
+                                            contentDescription = null,
+                                            tint = PrimaryBlue,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = strings.everyoneCanMessage,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = strings.everyoneCanMessageSub,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = !room.onlyAdminsCanMessage,
+                                    onCheckedChange = { everyoneAllowed ->
+                                        chatViewModel.setOnlyAdminsCanMessage(room, !everyoneAllowed)
+                                    }
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background((if (room.onlyAdminsCanMessage) ErrorRed else Turquoise).copy(alpha = 0.13f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AdminPanelSettings,
+                                        contentDescription = null,
+                                        tint = if (room.onlyAdminsCanMessage) ErrorRed else Turquoise,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = if (room.onlyAdminsCanMessage) {
+                                        strings.onlyAdminsCanMessageNotice
+                                    } else {
+                                        strings.everyoneCanMessage
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.padding(start = 62.dp, end = 14.dp)
+                        )
+
+                        if (isGroupAdmin) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f).padding(end = 10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(Color(0xFF149E9B).copy(alpha = 0.13f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Call,
+                                            contentDescription = null,
+                                            tint = Color(0xFF149E9B),
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = "Herkes grup araması başlatabilir",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Kapatılırsa yalnızca yöneticiler arama başlatır",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = !room.onlyAdminsCanCall,
+                                    onCheckedChange = { everyoneCanCall ->
+                                        chatViewModel.setOnlyAdminsCanCall(room, !everyoneCanCall)
+                                    },
+                                    modifier = Modifier.testTag("group_only_admins_call_switch")
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background((if (room.onlyAdminsCanCall) ErrorRed else Turquoise).copy(alpha = 0.13f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Call,
+                                        contentDescription = null,
+                                        tint = if (room.onlyAdminsCanCall) ErrorRed else Turquoise,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = if (room.onlyAdminsCanCall) {
+                                        "Yalnızca yöneticiler arama başlatabilir"
+                                    } else {
+                                        "Herkes grup araması başlatabilir"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.padding(start = 62.dp, end = 14.dp)
+                        )
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .clickable {
+                                    showGroupMembersSheet = false
+                                    showBackgroundSheet = true
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .testTag("group_settings_background_button"),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(PurpleAccent.copy(alpha = 0.13f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Wallpaper,
+                                    contentDescription = null,
+                                    tint = PurpleAccent,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Herkes grup araması başlatabilir",
+                                    text = "Grup Arka Planı",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Kapatılırsa yalnızca yöneticiler sesli ve görüntülü arama başlatabilir",
+                                    text = when (activeBgConfig.mode) {
+                                        ChatBackgroundMode.IMAGE -> "Özel fotoğraf ayarlı"
+                                        ChatBackgroundMode.COLOR -> "Özel arka plan rengi ayarlı"
+                                        else -> "Varsayılan görünüm"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Switch(
-                                checked = !room.onlyAdminsCanCall,
-                                onCheckedChange = { everyoneCanCall ->
-                                    chatViewModel.setOnlyAdminsCanCall(room, !everyoneCanCall)
-                                },
-                                modifier = Modifier.testTag("group_only_admins_call_switch")
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Call,
-                                contentDescription = null,
-                                tint = if (room.onlyAdminsCanCall) ErrorRed else Turquoise,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = if (room.onlyAdminsCanCall) {
-                                    "Bu grupta yalnızca yöneticiler arama başlatabilir"
-                                } else {
-                                    "Herkes grup araması başlatabilir"
-                                },
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    onClick = {
-                        showGroupMembersSheet = false
-                        showBackgroundSheet = true
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("group_settings_background_button")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Wallpaper,
-                            contentDescription = null,
-                            tint = PrimaryBlue,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Grup Arka Planı (Renk / Fotoğraf)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = when (activeBgConfig.mode) {
-                                    ChatBackgroundMode.IMAGE -> "Özel fotoğraf ayarlı"
-                                    ChatBackgroundMode.COLOR -> "Özel arka plan rengi ayarlı"
-                                    else -> "Varsayılan görünüm"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
 
                 if (isAdmin) {
-                    Spacer(modifier = Modifier.height(10.dp))
                     val inviteUrl = if (room.inviteCode.isNotBlank()) {
                         GroupInviteUtils.buildInviteUrl(room.inviteCode)
                     } else ""
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = PrimaryBlue.copy(alpha = 0.08f),
                         border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.22f)),
                         modifier = Modifier.fillMaxWidth()
@@ -2760,7 +3232,7 @@ fun ChatDetailScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2879,117 +3351,247 @@ fun ChatDetailScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                Spacer(modifier = Modifier.height(12.dp))
+                // Members Section Header + Search
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "GRUP ÜYELERİ (${room.memberUids.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        letterSpacing = 0.8.sp
+                    )
+                }
 
-                Text(
-                    text = "Grup Üyeleri (${room.memberUids.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                room.memberUids.forEach { memberUid ->
-                    val p = directoryProfiles.firstOrNull { it.uid == memberUid }
-                    val name = p?.displayName ?: (room.memberSummaries[memberUid]?.get("displayName") as? String) ?: "Üye"
-                    val memberUsername = p?.username ?: (room.memberSummaries[memberUid]?.get("username") as? String)
-                    val memberIsAdmin = memberUid in room.adminUids
-                    Row(
+                if (room.memberUids.size > 4 || (isAdmin && nonMembers.size > 3)) {
+                    OutlinedTextField(
+                        value = memberSearchQuery,
+                        onValueChange = { memberSearchQuery = it },
+                        placeholder = { Text("Üye veya eklenecek kişi ara...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = PrimaryBlue) },
+                        trailingIcon = if (memberSearchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { memberSearchQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Temizle")
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = memberUid != uid) {
-                                showGroupMembersSheet = false
-                                onOpenUserProfile(memberUid)
-                            }
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            UserAvatar(p?.photoUrl, name, size = 38.dp)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    VerifiedAccountBadge(username = memberUsername, iconSize = 16.dp)
-                                }
-                                if (memberIsAdmin) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = PrimaryBlue.copy(alpha = 0.14f)
+                            .testTag("group_member_search_input")
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (filteredMemberUids.isEmpty()) {
+                            Text(
+                                text = "Aramayla eşleşen üye bulunamadı.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        } else {
+                            filteredMemberUids.forEachIndexed { idx, memberUid ->
+                                val p = directoryProfiles.firstOrNull { it.uid == memberUid }
+                                val name = p?.displayName ?: (room.memberSummaries[memberUid]?.get("displayName") as? String) ?: "Üye"
+                                val memberUsername = p?.username ?: (room.memberSummaries[memberUid]?.get("username") as? String)
+                                val memberIsAdmin = memberUid in room.adminUids
+                                val memberIsSelf = memberUid == uid
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !memberIsSelf) {
+                                            showGroupMembersSheet = false
+                                            onOpenUserProfile(memberUid)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
                                     ) {
-                                        Text(
-                                            text = strings.adminBadge,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = PrimaryBlue,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        UserAvatar(
+                                            photoUrl = p?.photoUrl,
+                                            displayName = name,
+                                            size = 40.dp,
+                                            isOnline = MentionAndPresenceUtils.isProfileActiveNow(p) && !memberIsSelf
                                         )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = if (memberIsSelf) "$name (Sen)" else name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                VerifiedAccountBadge(username = memberUsername, iconSize = 15.dp)
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                if (!memberUsername.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "@$memberUsername",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (memberIsAdmin) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = PrimaryBlue.copy(alpha = 0.14f)
+                                                    ) {
+                                                        Text(
+                                                            text = strings.adminBadge,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = PrimaryBlue,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (isAdmin && !memberIsSelf) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = { transferAdminTarget = memberUid to name }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.SwapHoriz,
+                                                    contentDescription = strings.transferAdmin,
+                                                    tint = PrimaryBlue,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { kickMemberTarget = memberUid to name },
+                                                modifier = Modifier.testTag("kick_member_$memberUid")
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.PersonRemove,
+                                                    contentDescription = "Gruptan at",
+                                                    tint = ErrorRed,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                            }
-                        }
-                        if (isAdmin && memberUid != uid) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(
-                                    onClick = { transferAdminTarget = memberUid to name }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SwapHoriz,
-                                        contentDescription = strings.transferAdmin,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(strings.transferAdmin, style = MaterialTheme.typography.labelMedium)
-                                }
-                                IconButton(
-                                    onClick = { kickMemberTarget = memberUid to name },
-                                    modifier = Modifier.testTag("kick_member_$memberUid")
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.PersonRemove,
-                                        contentDescription = "Gruptan at",
-                                        tint = ErrorRed
+                                if (idx < filteredMemberUids.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f),
+                                        modifier = Modifier.padding(start = 66.dp, end = 14.dp)
                                     )
                                 }
                             }
                         }
                     }
                 }
-                if (isAdmin && nonMembers.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text("Üye Ekle", style = MaterialTheme.typography.labelLarge, color = PrimaryBlue)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    nonMembers.take(5).forEach { candidate ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { chatViewModel.addGroupMember(room, candidate) }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                UserAvatar(candidate.photoUrl, candidate.displayName, size = 34.dp)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text("${candidate.displayName} (@${candidate.username})")
+
+                if (isAdmin && filteredNonMembers.isNotEmpty()) {
+                    Text(
+                        text = "ÜYE EKLE",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PrimaryBlue,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(start = 6.dp, top = 4.dp)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            filteredNonMembers.forEachIndexed { idx, candidate ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { chatViewModel.addGroupMember(room, candidate) }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        UserAvatar(candidate.photoUrl, candidate.displayName, size = 38.dp)
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = candidate.displayName.ifBlank { candidate.username },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "@${candidate.username}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = PrimaryBlue.copy(alpha = 0.12f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PersonAdd,
+                                                contentDescription = null,
+                                                tint = PrimaryBlue,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = "Ekle",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PrimaryBlue
+                                            )
+                                        }
+                                    }
+                                }
+                                if (idx < filteredNonMembers.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f),
+                                        modifier = Modifier.padding(start = 64.dp, end = 14.dp)
+                                    )
+                                }
                             }
-                            Icon(Icons.Rounded.PersonAdd, contentDescription = "Ekle", tint = PrimaryBlue)
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 OutlinedButton(
                     onClick = {
                         showGroupMembersSheet = false
@@ -3982,12 +4584,25 @@ private fun MessageBubble(
                                     contentColor.luminance() > 0.5f -> Color(0xFF7DD3FC)
                                     else -> PrimaryBlue
                                 }
-                                val linkedText = remember(message.text, linkColor) {
+                                val mentionColor = when {
+                                    isMine -> Color(0xFFFEF08A)
+                                    contentColor.luminance() > 0.5f -> Color(0xFF93C5FD)
+                                    else -> PrimaryBlue
+                                }
+                                val everyoneMentionColor = when {
+                                    isMine -> Color(0xFFFDE047)
+                                    contentColor.luminance() > 0.5f -> Color(0xFFFBBF24)
+                                    else -> PurpleAccent
+                                }
+                                val linkedText = remember(message.text, linkColor, mentionColor, everyoneMentionColor) {
                                     ChatLinkUtils.buildLinkedMessageText(
                                         text = message.text,
                                         linkColor = linkColor,
                                         clickable = true,
-                                        onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bubbleContext, url) }
+                                        onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bubbleContext, url) },
+                                        mentionColor = mentionColor,
+                                        everyoneMentionColor = everyoneMentionColor,
+                                        highlightMentions = true
                                     )
                                 }
                                 Text(
@@ -4154,29 +4769,102 @@ private fun MessageBubble(
 }
 
 @Composable
+private fun GroupQuickActionTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    accentColor: Color,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (enabled) accentColor.copy(alpha = 0.22f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        ),
+        modifier = modifier.alpha(if (enabled) 1f else 0.45f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 11.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = 0.13f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun AttachmentOption(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    gradientColors: List<Color>,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(8.dp)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = modifier
     ) {
-        GradientIconBadge(
-            icon = icon,
-            gradientColors = gradientColors,
-            size = 56.dp,
-            iconSize = 26.dp,
-            cornerRadius = 18.dp,
-            contentDescription = label
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 14.dp, horizontal = 8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accentColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = accentColor,
+                    modifier = Modifier.size(23.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

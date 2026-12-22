@@ -1,6 +1,10 @@
 package com.example.features.settings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,21 +36,18 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SettingsSuggest
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -63,73 +64,96 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.AppStrings
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.UserAccount
-import com.example.ui.components.GradientIconBadge
+import com.example.core.util.SpecialDayKind
+import com.example.core.util.SpecialDayResolver
+import com.example.features.chat.rememberTodaySpecialDayKey
 import com.example.ui.components.ImeAwareBackHandler
 import com.example.ui.components.LanguagePickerSheet
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
 import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.ui.components.lazyListScrollbar
+import com.example.ui.theme.LocalIsNewYearSnowTheme
+import com.example.ui.theme.NewYearSnowOverlay
 import com.example.ui.theme.PrimaryBlue
+import com.example.ui.theme.PrimaryBlueDark
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
-import java.util.Locale
+import com.example.ui.theme.TurquoiseDark
 
+// Harmonized brand-centric palette (eliminates chaotic rainbow tiles)
 enum class SettingsCategory(
     val icon: ImageVector,
+    val accentColor: Color,
     val gradientColors: List<Color>
 ) {
     ACCOUNT(
         icon = Icons.Rounded.ManageAccounts,
-        gradientColors = listOf(PrimaryBlue, Color(0xFF4F46E5))
+        accentColor = PrimaryBlue,
+        gradientColors = listOf(PrimaryBlue, PrimaryBlueDark)
     ),
     PRIVACY(
         icon = Icons.Rounded.VerifiedUser,
-        gradientColors = listOf(Turquoise, Color(0xFF0EA5E9))
+        accentColor = Color(0xFF2B6CB0),
+        gradientColors = listOf(Color(0xFF2B6CB0), PrimaryBlue)
     ),
     NOTIFICATIONS(
         icon = Icons.Rounded.NotificationsActive,
-        gradientColors = listOf(PurpleAccent, Color(0xFFD946EF))
+        accentColor = Color(0xFF0EA5E9),
+        gradientColors = listOf(Color(0xFF0EA5E9), PrimaryBlue)
     ),
     APPEARANCE(
         icon = Icons.Rounded.ColorLens,
-        gradientColors = listOf(PrimaryBlue, Turquoise)
+        accentColor = PurpleAccent,
+        gradientColors = listOf(PurpleAccent, PrimaryBlue)
     ),
     CHAT(
         icon = Icons.Rounded.Forum,
-        gradientColors = listOf(Color(0xFF10B981), Turquoise)
+        accentColor = TurquoiseDark,
+        gradientColors = listOf(Turquoise, TurquoiseDark)
     ),
     CALLS(
         icon = Icons.Rounded.Call,
-        gradientColors = listOf(Color(0xFF059669), Color(0xFF0EA5E9))
+        accentColor = Color(0xFF149E9B),
+        gradientColors = listOf(Color(0xFF149E9B), PrimaryBlue)
     ),
     SAVED(
         icon = Icons.Rounded.Bookmarks,
-        gradientColors = listOf(Color(0xFFEC4899), PurpleAccent)
+        accentColor = Color(0xFF6366F1),
+        gradientColors = listOf(Color(0xFF6366F1), PurpleAccent)
     ),
     SECURITY(
-        icon = Icons.Rounded.AdminPanelSettings,
-        gradientColors = listOf(Color(0xFF6366F1), PurpleAccent)
+        icon = Icons.Rounded.Shield,
+        accentColor = Color(0xFF5468D4),
+        gradientColors = listOf(Color(0xFF5468D4), PurpleAccent)
     ),
     HELP(
         icon = Icons.Rounded.SupportAgent,
-        gradientColors = listOf(PrimaryBlue, Color(0xFF06B6D4))
+        accentColor = Color(0xFF3B82F6),
+        gradientColors = listOf(Color(0xFF3B82F6), Color(0xFF0EA5E9))
     ),
     ABOUT(
         icon = Icons.Rounded.Info,
-        gradientColors = listOf(Turquoise, PurpleAccent)
+        accentColor = Color(0xFF64748B),
+        gradientColors = listOf(Color(0xFF64748B), Color(0xFF475569))
     );
 
     fun localizedTitle(strings: AppStrings): String = when (this) {
@@ -159,216 +183,41 @@ enum class SettingsCategory(
     }
 }
 
-private enum class SettingsSearchAction {
-    CATEGORY,
-    LANGUAGE,
-    ACCOUNT_SWITCHER,
-    ADMIN_PANEL,
-    SIGN_OUT
-}
-
-private data class SettingsSearchEntry(
-    val id: String,
+private data class SettingsSectionGroup(
     val title: String,
-    val subtitle: String,
-    val sectionLabel: String,
-    val icon: ImageVector,
-    val gradientColors: List<Color>,
-    val keywords: String,
-    val action: SettingsSearchAction,
-    val category: SettingsCategory? = null
+    val categories: List<SettingsCategory>
 )
 
-private val TURKISH_LOCALE = Locale.forLanguageTag("tr-TR")
-
-private fun normalizeSettingsSearch(input: String): String {
-    return input
-        .trim()
-        .lowercase(TURKISH_LOCALE)
-        .replace('ç', 'c')
-        .replace('ğ', 'g')
-        .replace('ı', 'i')
-        .replace('İ'.lowercaseChar(), 'i')
-        .replace('ö', 'o')
-        .replace('ş', 's')
-        .replace('ü', 'u')
-}
-
-private fun buildSettingsSearchEntries(
-    strings: AppStrings,
-    hasAccountSwitcher: Boolean,
-    isOfficialAdmin: Boolean
-): List<SettingsSearchEntry> = buildList {
-    SettingsCategory.entries.forEach { cat ->
-        add(
-            SettingsSearchEntry(
-                id = "cat_${cat.name.lowercase()}",
-                title = cat.localizedTitle(strings),
-                subtitle = cat.localizedSubtitle(strings),
-                sectionLabel = "Kategori",
-                icon = cat.icon,
-                gradientColors = cat.gradientColors,
-                keywords = "${cat.localizedTitle(strings)} ${cat.localizedSubtitle(strings)}",
-                action = SettingsSearchAction.CATEGORY,
-                category = cat
-            )
+private val SETTINGS_GROUPS = listOf(
+    SettingsSectionGroup(
+        title = "HESAP VE GÜVENLİK",
+        categories = listOf(
+            SettingsCategory.ACCOUNT,
+            SettingsCategory.PRIVACY,
+            SettingsCategory.SECURITY
         )
-    }
-
-    fun item(
-        id: String,
-        cat: SettingsCategory,
-        title: String,
-        subtitle: String,
-        keywords: String
-    ) {
-        add(
-            SettingsSearchEntry(
-                id = id,
-                title = title,
-                subtitle = subtitle,
-                sectionLabel = cat.localizedTitle(strings),
-                icon = cat.icon,
-                gradientColors = cat.gradientColors,
-                keywords = "$title $subtitle $keywords ${cat.localizedTitle(strings)}",
-                action = SettingsSearchAction.CATEGORY,
-                category = cat
-            )
+    ),
+    SettingsSectionGroup(
+        title = "GÖRÜNÜM VE İLETİŞİM",
+        categories = listOf(
+            SettingsCategory.APPEARANCE,
+            SettingsCategory.NOTIFICATIONS,
+            SettingsCategory.CHAT,
+            SettingsCategory.CALLS
         )
-    }
-
-    // Account
-    item("acc_info", SettingsCategory.ACCOUNT, "Hesap Bilgileri", "Kullanıcı adı ve e-posta bilgilerini görüntüle", "profil hesap bilgi username")
-    item("acc_username", SettingsCategory.ACCOUNT, "Kullanıcı Adını Değiştir", "Mevcut @kullanıcı adınızı güncelleyin", "nick rumuz username degistir")
-    item("acc_email", SettingsCategory.ACCOUNT, "E-posta Değiştir", "Hesabınıza bağlı e-posta adresini güncelleyin", "mail eposta email adres degistir")
-    item("acc_password", SettingsCategory.ACCOUNT, "Şifre Değiştir", "Mevcut şifrenizle yeni şifre belirleyin", "parola sifre degistir")
-    item("acc_deactivate", SettingsCategory.ACCOUNT, "Hesabı Kapat", "Hesabınızı geçici olarak dondurun", "dondur kapat pasif")
-    item("acc_delete", SettingsCategory.ACCOUNT, "Hesabı Kalıcı Olarak Sil", "Hesabınızı ve verilerinizi kalıcı olarak kaldırın", "sil kalici hesap silme")
-
-    // Privacy
-    item("priv_private", SettingsCategory.PRIVACY, "Gizli Hesap", "Yeni takipçiler onayınızı bekler", "gizli onay takipci kilit")
-    item("priv_who_msg", SettingsCategory.PRIVACY, "Kimler Mesaj Gönderebilir?", "Mesaj alma gizliliğini ayarlayın", "mesaj kimler dm gizlilik")
-    item("priv_who_call", SettingsCategory.PRIVACY, "Kimler Arayabilir?", "Size kimlerin sesli arama yapabileceğini seçin", "arama cagri kimler sesli telefon")
-    item("priv_last_seen", SettingsCategory.PRIVACY, "Son Görülme", "Son görülme zamanınızı diğer kullanıcılara gösterin", "son gorulme aktiflik zaman")
-    item("priv_online", SettingsCategory.PRIVACY, "Çevrimiçi Durumu", "Aktif olduğunuzda durumunuz görünsün", "cevrimici online aktif")
-    item("priv_read", SettingsCategory.PRIVACY, "Okundu Bilgisi", "Mavi/turkuaz okundu tikini aç veya kapat", "okundu mavi tik goruldu")
-    item("priv_status", SettingsCategory.PRIVACY, "Varsayılan Durum Gizliliği", "Durumlarınızı kimlerin görebileceğini ayarlayın", "durum hikaye gizlilik yakin arkadas")
-    item("priv_blocked", SettingsCategory.PRIVACY, "Engellenen Kullanıcılar", "Engellediğiniz kişileri görüntüleyin ve kaldırın", "engel engelli block kaldir")
-
-    // Notifications
-    item("notif_sys", SettingsCategory.NOTIFICATIONS, "Sistem Bildirim İzni", "Cihazınızın bildirim iznini yönetin", "izin sistem android bildirim")
-    item("notif_msg", SettingsCategory.NOTIFICATIONS, "Mesaj Bildirimleri", "Bireysel sohbetlerden gelen mesajları bildir", "mesaj sohbet bildirim dm")
-    item("notif_grp", SettingsCategory.NOTIFICATIONS, "Grup Bildirimleri", "Grup sohbetlerinden gelen mesajları bildir", "grup bildirim")
-    item("notif_freq", SettingsCategory.NOTIFICATIONS, "Takip İstekleri Bildirimi", "Gizli hesabınıza gelen takip isteklerini bildir", "takip istek bildirim")
-    item("notif_fnew", SettingsCategory.NOTIFICATIONS, "Yeni Takipçiler Bildirimi", "Sizi takip eden yeni kişileri bildir", "yeni takipci bildirim")
-    item("notif_status", SettingsCategory.NOTIFICATIONS, "Durum Bildirimleri", "Takip ettiklerinizin durum paylaşımlarını bildir", "durum hikaye bildirim")
-    item("notif_like", SettingsCategory.NOTIFICATIONS, "Beğeni ve Yorumlar", "Durum ve gönderi etkileşimlerini bildir", "begeni yorum bildirim kalp")
-    item("notif_sound", SettingsCategory.NOTIFICATIONS, "Bildirim Sesi", "Gelen bildirimlerde ses çal", "ses zil bildirim")
-    item("notif_vibrate", SettingsCategory.NOTIFICATIONS, "Bildirim Titreşimi", "Gelen bildirimlerde titreşim kullan", "titresim vibrate bildirim")
-
-    // Appearance & Language
-    add(
-        SettingsSearchEntry(
-            id = "lang_picker",
-            title = strings.appLanguage,
-            subtitle = "Türkçe, İngilizce, Mice ve diğer dil seçenekleri",
-            sectionLabel = strings.catAppearance,
-            icon = Icons.Rounded.Language,
-            gradientColors = listOf(PrimaryBlue, Turquoise),
-            keywords = "${strings.appLanguage} dil language turkce english mice yazi alfabe",
-            action = SettingsSearchAction.LANGUAGE
+    ),
+    SettingsSectionGroup(
+        title = "İÇERİK",
+        categories = listOf(SettingsCategory.SAVED)
+    ),
+    SettingsSectionGroup(
+        title = "DESTEK VE UYGULAMA",
+        categories = listOf(
+            SettingsCategory.HELP,
+            SettingsCategory.ABOUT
         )
     )
-    item("app_theme", SettingsCategory.APPEARANCE, strings.themeSelection, "Açık, Koyu veya Sistem temasını seçin", "tema karanlik aydinlik dark light mod")
-    item("app_wallpaper", SettingsCategory.APPEARANCE, strings.chatWallpaper, "Genel sohbet arka plan rengi veya fotoğrafı", "arka plan duvar kagidi renk fotograf wallpaper")
-    item("app_font", SettingsCategory.APPEARANCE, strings.fontSize, "Uygulama içi yazı boyutunu ayarlayın", "yazi boyutu font kucuk buyuk olcek")
-    item("app_channels", SettingsCategory.APPEARANCE, "Kanallar Bölümünü Gizle", "Alt menüdeki Kanallar sekmesini gizleyin", "kanal kanallar sekme gizle kaldir alt menu")
-
-    // Chat
-    item("chat_enter", SettingsCategory.CHAT, "Enter ile Mesaj Gönder", "Klavyedeki gönder tuşu ile mesajı hemen ilet", "enter klavye gonder hizli")
-    item("chat_auto_dl", SettingsCategory.CHAT, "Medya Otomatik İndirme", "Fotoğraf ve ses dosyalarını otomatik önbelleğe al", "medya indir otomatik fotograf ses")
-    item("chat_backup", SettingsCategory.CHAT, "Sohbet Yedekleme Tercihi", "Mesaj geçmişinizi bulut hesabınızla senkronize tutun", "yedek yedekleme bulut senkron")
-    item("chat_archived", SettingsCategory.CHAT, "Arşivlenmiş Sohbetler", "Arşivlediğiniz sohbetlere hızlıca ulaşın", "arsiv arsivlenmis sohbet gizli")
-
-    // Calls
-    item("call_who", SettingsCategory.CALLS, "Kimler Beni Arayabilir?", "Arama izinlerini doğrudan düzenleyin", "kimler arama cagri telefon izin")
-    item("call_notif", SettingsCategory.CALLS, "Arama Bildirimleri", "Gelen sesli ve görüntülü aramaları ekranda ve zil sesiyle bildir", "arama bildirim zil sesli")
-    item("call_speaker", SettingsCategory.CALLS, "Varsayılan Olarak Hoparlör", "Aramalar başladığında sesi otomatik hoparlörden ver", "hoparlor ses ahize dis ses")
-    item("call_noise", SettingsCategory.CALLS, "Gürültü Bastırma", "Arka plan seslerini azaltarak konuşma netliğini artır", "gurultu bastirma mikrofon netlik ses")
-    item("call_vibrate", SettingsCategory.CALLS, "Aramada Titreşim", "Gelen sesli ve görüntülü aramalarda cihazı titret", "titresim arama vibrate")
-    add(
-        SettingsSearchEntry(
-            id = "call_video_permission",
-            title = "Görüntülü Arama (Kamera İzni)",
-            subtitle = "Görüntülü görüşme kamera ayarlarını ve iznini yönetin",
-            sectionLabel = SettingsCategory.CALLS.localizedTitle(strings),
-            icon = Icons.Rounded.Videocam,
-            gradientColors = listOf(PurpleAccent, Color(0xFF4F46E5)),
-            keywords = "goruntulu arama kamera video izin yuz",
-            action = SettingsSearchAction.CATEGORY,
-            category = SettingsCategory.CALLS
-        )
-    )
-
-    // Saved
-    item("saved_posts", SettingsCategory.SAVED, "Kaydedilen Gönderiler", "Kaydettiğiniz gönderi ve içerikleri görün", "kaydedilen yer imleri bookmark")
-
-    // Security
-    item("sec_session", SettingsCategory.SECURITY, "Aktif Oturum", "Bu cihazdaki oturum bilgilerinizi görüntüleyin", "oturum cihaz guvenlik giris")
-    item("sec_email_verify", SettingsCategory.SECURITY, "E-posta Doğrulama Durumu", "Doğrulama e-postası gönderin veya durumu kontrol edin", "dogrulama onay mail eposta")
-    item("sec_pass", SettingsCategory.SECURITY, "Şifre Güvenliği", "Şifre yenileme bağlantısı ve güvenlik önerileri", "sifre guvenlik parola yenile")
-
-    // Help
-    item("help_feedback", SettingsCategory.HELP, "Geri Bildirim / Sorun Bildir", "Öneri, hata veya destek talebi gönderin", "yardim destek sorun geri bildirim hata oneri")
-    item("help_policy", SettingsCategory.HELP, "Gizlilik Politikası ve Koşullar", "Kullanım koşulları ve gizlilik bilgilendirmesi", "politika kosul sartlar")
-
-    // About
-    item("about_update", SettingsCategory.ABOUT, "Güncellemeleri Kontrol Et", "Yeni İmaChat sürümü olup olmadığını denetleyin", "guncelleme surum versiyon indir hakkinda")
-    item("about_info", SettingsCategory.ABOUT, "İmaChat Hakkında", "Kuruluş tarihi, amacı ve uygulama bilgileri", "hakkinda imachat bilgi")
-
-    if (hasAccountSwitcher) {
-        add(
-            SettingsSearchEntry(
-                id = "account_switcher",
-                title = "Hesaplar ve Geçiş",
-                subtitle = "Kayıtlı hesap değiştir veya yeni hesap ekle",
-                sectionLabel = "Hızlı İşlem",
-                icon = Icons.Rounded.SwapHoriz,
-                gradientColors = listOf(PrimaryBlue, Turquoise),
-                keywords = "hesap degistir gecis yeni hesap ekle coklu hesap",
-                action = SettingsSearchAction.ACCOUNT_SWITCHER
-            )
-        )
-    }
-
-    if (isOfficialAdmin) {
-        add(
-            SettingsSearchEntry(
-                id = "imachat_admin",
-                title = "@imachat Yönetim Merkezi",
-                subtitle = "Bakım modu uyarısı ve uygulama dışı bildirim gönder",
-                sectionLabel = "Yönetim",
-                icon = Icons.Rounded.AdminPanelSettings,
-                gradientColors = listOf(PrimaryBlue, PurpleAccent),
-                keywords = "yonetim admin bakim modu bildirim gonder sikayet",
-                action = SettingsSearchAction.ADMIN_PANEL
-            )
-        )
-    }
-
-    add(
-        SettingsSearchEntry(
-            id = "sign_out",
-            title = strings.signOut,
-            subtitle = "Mevcut hesaptan güvenli şekilde çıkış yap",
-            sectionLabel = "Oturum",
-            icon = Icons.AutoMirrored.Rounded.Logout,
-            gradientColors = listOf(Color(0xFFEF4444), Color(0xFFDC2626)),
-            keywords = "${strings.signOut} cikis oturum kapat logout",
-            action = SettingsSearchAction.SIGN_OUT
-        )
-    )
-}
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -426,358 +275,386 @@ fun SettingsMainScreen(
         }
     }
 
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("settings_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = strings.back
-                            )
-                        }
-                    }
-                },
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        GradientIconBadge(
-                            icon = Icons.Rounded.SettingsSuggest,
-                            gradientColors = listOf(PrimaryBlue, PurpleAccent),
-                            size = 32.dp,
-                            iconSize = 18.dp,
-                            cornerRadius = 10.dp
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = strings.settingsTitle,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                actions = {
-                    Surface(
-                        onClick = { showLanguageSheet = true },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        modifier = Modifier
-                            .padding(end = 12.dp)
-                            .testTag("settings_language_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Rounded.Language,
-                                contentDescription = strings.language,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = currentLanguage.nativeName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            state = listState,
+    val isNewYearTheme = LocalIsNewYearSnowTheme.current
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val todayKey = rememberTodaySpecialDayKey()
+    val celebrationBadge = remember(todayKey) { SpecialDayResolver.todayHeaderBadge() }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Subtle atmospheric brand wash at the top matching Auth screen
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .lazyListScrollbar(listState),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item(key = "settings_search_bar") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            text = "Ayar, yer veya özellik ara...",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Ayarlarda ara",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
+                .fillMaxWidth()
+                .height(170.dp)
+                .background(
+                    Brush.verticalGradient(
+                        if (isNewYearTheme) {
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.05f),
+                                Color.Transparent
+                            )
+                        } else {
+                            listOf(
+                                PrimaryBlue.copy(alpha = 0.08f),
+                                Turquoise.copy(alpha = 0.03f),
+                                Color.Transparent
+                            )
+                        }
+                    )
+                )
+        )
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    navigationIcon = {
+                        if (onBack != null) {
                             IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier.testTag("settings_search_clear_button")
+                                onClick = onBack,
+                                modifier = Modifier.testTag("settings_back_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Aramayı temizle"
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = strings.back
                                 )
                             }
                         }
                     },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = PrimaryBlue,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_search_input")
-                )
-            }
-
-            if (normalizedQuery.isNotBlank()) {
-                if (searchResults.isEmpty()) {
-                    item(key = "settings_search_empty") {
-                        Card(
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp)
-                                .testTag("settings_search_empty_state")
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Text(
+                                text = strings.settingsTitle,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (isNewYearTheme && celebrationBadge?.second == SpecialDayKind.NEW_YEAR) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                    ),
+                                    modifier = Modifier.testTag("settings_new_year_badge")
+                                ) {
+                                    Text(
+                                        text = celebrationBadge.first,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent
+                    ),
+                    actions = {
+                        Surface(
+                            onClick = { showLanguageSheet = true },
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .testTag("settings_language_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(36.dp)
+                                    imageVector = Icons.Rounded.Language,
+                                    contentDescription = strings.language,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "\"${searchQuery.trim()}\" için sonuç bulunamadı",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    text = "${currentLanguage.flagEmoji} ${currentLanguage.nativeName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = "Arama, gizlilik, kanallar, şifre, hoparlör veya dil gibi farklı bir kelime deneyin.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            }
+                        }
+                    }
+                )
+            }
+        ) { innerPadding ->
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .lazyListScrollbar(listState),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item(key = "settings_search_bar") {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                text = "Ayar veya özellik ara...",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Ayarlarda ara",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.testTag("settings_search_clear_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Aramayı temizle",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(22.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_search_input")
+                    )
+                }
+
+                if (normalizedQuery.isNotBlank()) {
+                    if (searchResults.isEmpty()) {
+                        item(key = "settings_search_empty") {
+                            SettingsGroupedContainer {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(28.dp)
+                                        .testTag("settings_search_empty_state"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SettingsIconTile(
+                                        icon = Icons.Rounded.Search,
+                                        accentColor = PrimaryBlue,
+                                        size = 48.dp,
+                                        iconSize = 24.dp
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "\"${searchQuery.trim()}\" için sonuç bulunamadı",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Arama, gizlilik, şifre, tema veya dil gibi farklı bir kelime deneyin.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        item(key = "settings_search_results_group") {
+                            SettingsSectionHeader(title = "ARAMA SONUÇLARI (${searchResults.size})")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            SettingsGroupedContainer {
+                                searchResults.forEachIndexed { index, entry ->
+                                    SettingsRowItem(
+                                        icon = entry.icon,
+                                        accentColor = entry.accentColor,
+                                        title = entry.title,
+                                        subtitle = "${entry.sectionLabel} • ${entry.subtitle}",
+                                        onClick = { handleSearchEntryClick(entry) },
+                                        modifier = Modifier.testTag("settings_search_result_${entry.id}")
+                                    )
+                                    if (index < searchResults.lastIndex) {
+                                        SettingsInsetDivider()
+                                    }
+                                }
                             }
                         }
                     }
                 } else {
-                    items(searchResults, key = { it.id }) { entry ->
-                        SettingsSearchResultCard(
-                            entry = entry,
-                            onClick = { handleSearchEntryClick(entry) }
+                    // Unified Profile & Account Hub Card
+                    if (account != null || onOpenAccountSwitcher != null) {
+                        item(key = "settings_profile_hub") {
+                            SettingsProfileHubCard(
+                                account = account,
+                                savedAccountsCount = savedAccountsCount,
+                                onOpenAccount = { onSelectCategory(SettingsCategory.ACCOUNT) },
+                                onOpenAccountSwitcher = onOpenAccountSwitcher
+                            )
+                        }
+                    }
+
+                    // Official Admin Entry (harmonized subtle blue card)
+                    if (isOfficialAdmin) {
+                        item(key = "imachat_admin_entry") {
+                            Surface(
+                                onClick = onOpenAdminPanel,
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_imachat_admin_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SettingsIconTile(
+                                        icon = Icons.Rounded.AdminPanelSettings,
+                                        accentColor = PrimaryBlue
+                                    )
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "@imachat Yönetim Merkezi",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            VerifiedAccountBadge(username = account.username, iconSize = 15.dp)
+                                        }
+                                        Text(
+                                            text = "Bakım modu ve sistem duyuruları",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Tidy grouped category sections
+                    items(SETTINGS_GROUPS, key = { it.title }) { group ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SettingsSectionHeader(title = group.title)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            SettingsGroupedContainer {
+                                group.categories.forEachIndexed { index, category ->
+                                    SettingsRowItem(
+                                        icon = category.icon,
+                                        accentColor = category.accentColor,
+                                        title = category.localizedTitle(strings),
+                                        subtitle = category.localizedSubtitle(strings),
+                                        onClick = { onSelectCategory(category) },
+                                        modifier = Modifier.testTag("settings_cat_${category.name.lowercase()}")
+                                    )
+                                    if (index < group.categories.lastIndex) {
+                                        SettingsInsetDivider()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Distinct clean sign-out card + version label
+                    item(key = "settings_sign_out_section") {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Surface(
+                            onClick = { showSignOutConfirm = true },
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.20f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("settings_logout_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = strings.signOut,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "${strings.appName} • v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
-            } else {
-                if (account != null) {
-                    item {
-                        Card(
-                            onClick = { onSelectCategory(SettingsCategory.ACCOUNT) },
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                UserAvatar(
-                                    photoUrl = account.photoUrl,
-                                    displayName = account.displayName,
-                                    size = 54.dp,
-                                    hasUnseenStory = true
-                                )
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = account.displayName,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        VerifiedAccountBadge(
-                                            username = account.username,
-                                            iconSize = 17.dp
-                                        )
-                                    }
-                                    Text(
-                                        text = "@${account.username} • ${account.email}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                    }
-                }
-
-                if (onOpenAccountSwitcher != null) {
-                    item(key = "account_switcher_entry") {
-                        Card(
-                            onClick = onOpenAccountSwitcher,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_account_switcher_card")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GradientIconBadge(
-                                    icon = Icons.Rounded.SwapHoriz,
-                                    gradientColors = listOf(PrimaryBlue, Turquoise),
-                                    size = 44.dp,
-                                    iconSize = 22.dp,
-                                    cornerRadius = 14.dp
-                                )
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Hesaplar ve Geçiş", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        text = "$savedAccountsCount kayıtlı hesap • Hesap değiştir veya yeni hesap ekle",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (isOfficialAdmin) {
-                    item(key = "imachat_admin_entry") {
-                        Card(
-                            onClick = onOpenAdminPanel,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = PrimaryBlue.copy(alpha = 0.12f)
-                            ),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                PrimaryBlue.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_imachat_admin_card")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GradientIconBadge(
-                                    icon = Icons.Rounded.AdminPanelSettings,
-                                    gradientColors = listOf(PrimaryBlue, PurpleAccent),
-                                    size = 44.dp,
-                                    iconSize = 22.dp,
-                                    cornerRadius = 14.dp
-                                )
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "@imachat Yönetim Merkezi",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = PrimaryBlue
-                                        )
-                                        VerifiedAccountBadge(username = account.username, iconSize = 15.dp)
-                                    }
-                                    Text(
-                                        text = "Bakım modu uyarısı ve uygulama dışı bildirim gönder",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = PrimaryBlue
-                                )
-                            }
-                        }
-                    }
-                }
-
-                items(SettingsCategory.entries) { category ->
-                    SettingsCategoryCard(
-                        category = category,
-                        strings = strings,
-                        onClick = { onSelectCategory(category) }
-                    )
-                }
-
-                item {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = { showSignOutConfirm = true },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("settings_logout_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(strings.signOut, color = MaterialTheme.colorScheme.error)
-                    }
-                    Spacer(modifier = Modifier.height(24.dp))
-                }
             }
+        }
+        if (isNewYearTheme) {
+            NewYearSnowOverlay(
+                darkTheme = isDarkTheme,
+                showTopMist = true,
+                intensity = 0.85f
+            )
         }
     }
 
@@ -802,7 +679,7 @@ fun SettingsMainScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text(strings.signOut)
+                    Text(strings.signOut, color = Color.White)
                 }
             },
             dismissButton = {
@@ -813,100 +690,227 @@ fun SettingsMainScreen(
 }
 
 @Composable
-private fun SettingsSearchResultCard(
-    entry: SettingsSearchEntry,
-    onClick: () -> Unit
+private fun SettingsProfileHubCard(
+    account: UserAccount?,
+    savedAccountsCount: Int,
+    onOpenAccount: () -> Unit,
+    onOpenAccountSwitcher: (() -> Unit)?
 ) {
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("settings_search_result_${entry.id}")
+    val isNewYearTheme = LocalIsNewYearSnowTheme.current
+    val washStart = if (isNewYearTheme) MaterialTheme.colorScheme.primary else PrimaryBlue
+    val washEnd = if (isNewYearTheme) MaterialTheme.colorScheme.tertiary else Turquoise
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 2.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    washStart.copy(alpha = 0.24f),
+                    washEnd.copy(alpha = 0.16f),
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+            )
+        ),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            GradientIconBadge(
-                icon = entry.icon,
-                gradientColors = entry.gradientColors,
-                size = 42.dp,
-                iconSize = 20.dp,
-                cornerRadius = 13.dp
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            washStart.copy(alpha = 0.06f),
+                            washEnd.copy(alpha = 0.04f),
+                            Color.Transparent
+                        )
+                    )
                 )
-                Text(
-                    text = "${entry.sectionLabel} • ${entry.subtitle}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+        ) {
+            if (account != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenAccount)
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UserAvatar(
+                        photoUrl = account.photoUrl,
+                        displayName = account.displayName,
+                        size = 58.dp,
+                        hasUnseenStory = true
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = account.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            VerifiedAccountBadge(
+                                username = account.username,
+                                iconSize = 17.dp
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "@${account.username}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = account.email,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (account != null && onOpenAccountSwitcher != null) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+
+            if (onOpenAccountSwitcher != null) {
+                SettingsRowItem(
+                    icon = Icons.Rounded.SwapHoriz,
+                    accentColor = TurquoiseDark,
+                    title = "Hesaplar ve Geçiş",
+                    subtitle = "$savedAccountsCount kayıtlı hesap • Değiştir veya yeni hesap ekle",
+                    onClick = onOpenAccountSwitcher,
+                    modifier = Modifier.testTag("settings_account_switcher_card")
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun SettingsCategoryCard(
-    category: SettingsCategory,
-    strings: AppStrings,
-    onClick: () -> Unit
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall.copy(
+            letterSpacing = 0.9.sp,
+            fontWeight = FontWeight.Bold
+        ),
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+        modifier = Modifier.padding(start = 10.dp)
+    )
+}
+
+@Composable
+private fun SettingsGroupedContainer(
+    content: @Composable () -> Unit
 ) {
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("settings_cat_${category.name.lowercase()}")
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            GradientIconBadge(
-                icon = category.icon,
-                gradientColors = category.gradientColors,
-                size = 44.dp,
-                iconSize = 22.dp,
-                cornerRadius = 14.dp
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(category.localizedTitle(strings), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = category.localizedSubtitle(strings),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            content()
         }
     }
+}
+
+@Composable
+private fun SettingsRowItem(
+    icon: ImageVector,
+    accentColor: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SettingsIconTile(icon = icon, accentColor = accentColor)
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.5.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(1.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingsIconTile(
+    icon: ImageVector,
+    accentColor: Color,
+    size: androidx.compose.ui.unit.Dp = 40.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 20.dp
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(12.dp))
+            .background(accentColor.copy(alpha = 0.13f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accentColor,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+@Composable
+private fun SettingsInsetDivider() {
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        modifier = Modifier.padding(start = 70.dp, end = 16.dp)
+    )
 }

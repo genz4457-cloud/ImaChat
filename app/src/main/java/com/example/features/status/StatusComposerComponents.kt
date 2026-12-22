@@ -32,14 +32,19 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -63,6 +68,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
@@ -76,6 +82,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -93,7 +101,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -111,6 +121,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.MusicDisplayStyle
+import com.example.core.model.ProfilePost
 import com.example.core.model.PublicProfile
 import com.example.core.model.StatusMusicTrack
 import com.example.core.model.StatusOverlayItem
@@ -121,9 +132,13 @@ import com.example.core.model.TextPositionOption
 import com.example.core.model.safeEnum
 import com.example.core.util.GifStudioUtils
 import com.example.core.util.MediaUtils
+import com.example.core.util.MentionAndPresenceUtils
+import com.example.core.util.PostMetaUtils
 import com.example.features.chat.SearchableEmojiPickerContent
 import com.example.ui.components.ImeAwareBackHandler
 import com.example.ui.components.ModalSheetImeBackHandler
+import com.example.ui.components.UserAvatar
+import com.example.ui.components.VerifiedAccountBadge
 import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
@@ -149,6 +164,7 @@ fun VerticalStatusComposerScreen(
     followerUids: List<String> = emptyList(),
     candidateProfiles: List<PublicProfile> = emptyList(),
     initialQuestionReply: com.example.core.model.StatusQuestionResponse? = null,
+    initialSharedPost: ProfilePost? = null,
     onBack: () -> Unit,
     onPublishText: (
         text: String,
@@ -227,6 +243,7 @@ fun VerticalStatusComposerScreen(
     var showTextEditorSheet by remember { mutableStateOf(false) }
     var showEmojiPickerSheet by remember { mutableStateOf(false) }
     var showStickerSheet by remember { mutableStateOf(false) }
+    var showTagPeopleSheet by remember { mutableStateOf(false) }
     var gifPickerMode by remember { mutableStateOf<StatusGifPickerMode?>(null) }
 
     // Poll State
@@ -272,6 +289,7 @@ fun VerticalStatusComposerScreen(
     val isAnyComposerSheetOpen = showTextEditorSheet ||
         showEmojiPickerSheet ||
         showStickerSheet ||
+        showTagPeopleSheet ||
         showQuestionBoxEditorSheet ||
         showPollEditorSheet ||
         showStudioSettingsSheet ||
@@ -350,6 +368,75 @@ fun VerticalStatusComposerScreen(
         }
     }
 
+    val sharedPostImages = remember(initialSharedPost?.id) {
+        initialSharedPost?.imageUrls.orEmpty().filter { it.isNotBlank() }
+    }
+    var selectedSharedPostImageIndex by remember(initialSharedPost?.id) { mutableStateOf(0) }
+
+    LaunchedEffect(initialSharedPost?.id) {
+        val post = initialSharedPost ?: return@LaunchedEffect
+        val postPhotos = post.imageUrls.filter { it.isNotBlank() }
+        if (postPhotos.isNotEmpty()) {
+            selectedType = StatusType.IMAGE
+            isGifBackground = false
+            selectedMediaUrl = postPhotos.first()
+            bgColorHex = "#0F172A"
+            mediaScale = 0.88f
+            mediaOffsetX = 0f
+            mediaOffsetY = -0.02f
+            selectedSharedPostImageIndex = 0
+        } else {
+            selectedType = StatusType.TEXT
+            bgColorHex = "#1E3A8A"
+        }
+        overlays.clear()
+        val authorTag = when {
+            post.authorUsername.isNotBlank() -> "@${post.authorUsername.trim()}"
+            post.authorDisplayName.isNotBlank() -> post.authorDisplayName.trim()
+            else -> ""
+        }
+        if (authorTag.isNotBlank()) {
+            overlays.add(
+                StatusOverlayItem(
+                    id = "post_author_${post.id}",
+                    kind = "TEXT",
+                    text = authorTag,
+                    fontSizeSp = 15L,
+                    textColorHex = "#FFFFFF",
+                    bgColorHex = "#0F172A",
+                    textAlign = TextAlignOption.CENTER.name,
+                    x = 0.0,
+                    y = if (postPhotos.isNotEmpty()) -0.36 else -0.22,
+                    scale = 1.0
+                )
+            )
+        }
+        val cleanPostDesc = PostMetaUtils.cleanDescription(post.description)
+        val captionBody = buildString {
+            if (post.title.isNotBlank()) append(post.title.trim())
+            if (cleanPostDesc.isNotBlank()) {
+                if (isNotEmpty()) append("\n")
+                append(cleanPostDesc.trim())
+            }
+        }.take(240)
+        if (captionBody.isNotBlank()) {
+            overlays.add(
+                StatusOverlayItem(
+                    id = "post_caption_${post.id}",
+                    kind = "TEXT",
+                    text = captionBody,
+                    fontSizeSp = if (postPhotos.isNotEmpty()) 17L else 22L,
+                    textColorHex = "#FFFFFF",
+                    bgColorHex = if (postPhotos.isNotEmpty()) "#0F172A" else "TRANSPARENT",
+                    textAlign = TextAlignOption.CENTER.name,
+                    x = 0.0,
+                    y = if (postPhotos.isNotEmpty()) 0.31 else 0.04,
+                    scale = 1.0
+                )
+            )
+        }
+    }
+
     LaunchedEffect(initialLaunchAction) {
         when (initialLaunchAction) {
             StatusComposerLaunchAction.TEXT -> showTextEditorSheet = true
@@ -418,13 +505,28 @@ fun VerticalStatusComposerScreen(
     val totalLayerCount = overlays.size + (if (hasPoll) 1 else 0) + (if (hasQuestionBox) 1 else 0) +
         (if (hasQuestionReply) 1 else 0) + (if (selectedMusic != null) 1 else 0)
 
+    val ambientTop = lerp(Color(0xFF0A1020), bgColor, 0.22f)
+    val ambientMid = lerp(Color(0xFF070C17), bgColor, 0.10f)
     Surface(
-        color = Color(0xFF0A0F1A),
+        color = Color(0xFF070C17),
         modifier = Modifier
             .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(ambientTop, ambientMid, Color(0xFF050810))
+                )
+            )
             .safeDrawingPadding()
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(ambientTop.copy(alpha = 0.72f), ambientMid.copy(alpha = 0.85f), Color(0xFF070B14))
+                    )
+                )
+        ) {
             // Hidden audio-only preview engine outside scrolling areas
             if (selectedMusic != null && !showMusicPickerSheet) {
                 HiddenYouTubeAudioEngine(
@@ -534,7 +636,7 @@ fun VerticalStatusComposerScreen(
                     IconButton(
                         onClick = { showStudioSettingsSheet = true },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .testTag("status_bg_settings_button")
                     ) {
                         Box(
@@ -553,12 +655,20 @@ fun VerticalStatusComposerScreen(
                         }
                     }
 
-                    Button(
+                    val publishGradient = if (canPublish && !isPublishing) {
+                        Brush.horizontalGradient(listOf(PrimaryBlue, Turquoise))
+                    } else {
+                        Brush.horizontalGradient(
+                            listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.14f))
+                        )
+                    }
+                    Surface(
                         onClick = {
+                            if (!canPublish || isPublishing) return@Surface
                             if (privacy == StatusPrivacy.CLOSE_FRIENDS && selectedAudienceUids.isEmpty()) {
                                 showStudioSettingsSheet = true
                                 Toast.makeText(context, "Seçili kişiler için en az 1 kişi seçin.", Toast.LENGTH_SHORT).show()
-                                return@Button
+                                return@Surface
                             }
                             isComposerMusicPlaying = false
                             val clampedDuration = durationSec.toInt().coerceIn(3, maxDurationSec)
@@ -644,24 +754,45 @@ fun VerticalStatusComposerScreen(
                         },
                         enabled = canPublish && !isPublishing,
                         shape = RoundedCornerShape(18.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PrimaryBlue,
-                            disabledContainerColor = Color.White.copy(alpha = 0.14f),
-                            disabledContentColor = Color.White.copy(alpha = 0.42f)
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        color = Color.Transparent,
+                        shadowElevation = if (canPublish && !isPublishing) 4.dp else 0.dp,
                         modifier = Modifier
-                            .height(42.dp)
+                            .height(48.dp)
                             .testTag("status_publish_button")
                     ) {
-                        if (isPublishing) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else {
-                            Text(strings.publish, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier
+                                .padding(vertical = 3.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(publishGradient)
+                                .padding(horizontal = 15.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isPublishing) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = strings.publish,
+                                        color = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = null,
+                                        tint = if (canPublish) Color.White else Color.White.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -679,9 +810,27 @@ fun VerticalStatusComposerScreen(
                             .fillMaxHeight()
                             .aspectRatio(9f / 16f, matchHeightConstraintsFirst = true)
                             .widthIn(max = maxWidth)
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(bgColor)
-                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(26.dp))
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        lerp(bgColor, Color.White, 0.08f),
+                                        bgColor,
+                                        lerp(bgColor, Color.Black, 0.22f)
+                                    )
+                                )
+                            )
+                            .border(
+                                width = 1.2.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.34f),
+                                        Color.White.copy(alpha = 0.10f),
+                                        Turquoise.copy(alpha = 0.28f)
+                                    )
+                                ),
+                                shape = RoundedCornerShape(28.dp)
+                            )
                             .onSizeChanged { canvasSize = it }
                             .pointerInput(Unit) {
                                 detectTapGestures(
@@ -718,6 +867,44 @@ fun VerticalStatusComposerScreen(
                                         translationY = mediaOffsetY * canvasSize.height
                                     )
                             )
+                            if (sharedPostImages.size > 1) {
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.62f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 12.dp)
+                                        .testTag("story_shared_post_photo_switcher")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        sharedPostImages.forEachIndexed { idx, imgUrl ->
+                                            val isPicked = idx == selectedSharedPostImageIndex
+                                            Surface(
+                                                onClick = {
+                                                    selectedSharedPostImageIndex = idx
+                                                    selectedMediaUrl = imgUrl
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (isPicked) PrimaryBlue else Color.White.copy(alpha = 0.14f),
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Text(
+                                                    text = "${idx + 1}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         } else if (selectedType == StatusType.VIDEO && selectedMediaUrl != null) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -769,63 +956,99 @@ fun VerticalStatusComposerScreen(
                                     )
                                 }
                             }
-                        } else if (overlays.isEmpty() && !hasPoll) {
+                        } else if (overlays.isEmpty() && !hasPoll && !hasQuestionBox && !hasQuestionReply && selectedMusic == null) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier
-                                    .padding(24.dp)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .clickable {
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
                                         editingTextItem = null
                                         showTextEditorSheet = true
-                                    }
-                                    .padding(16.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.TextFields,
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.90f),
-                                    modifier = Modifier.size(40.dp)
-                                )
-                                Text(
-                                    text = "Durumunu Tasarla",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center
-                                )
-                                Text(
-                                    text = "Yazmak için dokun veya hazır bir şablon seç",
-                                    color = Color.White.copy(alpha = 0.78f),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    textAlign = TextAlign.Center
-                                )
-                                Surface(
-                                    onClick = { showTemplateSheet = true },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = Color.White.copy(alpha = 0.16f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
-                                    modifier = Modifier.testTag("status_empty_canvas_templates_button")
+                                    },
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = Color.Black.copy(alpha = 0.22f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.26f)),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.TextFields,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "Durumunu Tasarla",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center
                                         )
                                         Text(
-                                            text = "Hazır Tasarım Seç",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.SemiBold
+                                            text = "Yazmak için dokun veya aşağıdaki kısayollardan başla",
+                                            color = Color.White.copy(alpha = 0.80f),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            textAlign = TextAlign.Center
                                         )
                                     }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CanvasQuickStartPill(
+                                        label = "Fotoğraf",
+                                        icon = Icons.Rounded.PhotoLibrary,
+                                        onClick = {
+                                            selectedType = StatusType.IMAGE
+                                            isGifBackground = false
+                                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CanvasQuickStartPill(
+                                        label = "Şablon",
+                                        icon = Icons.Rounded.AutoAwesome,
+                                        onClick = { showTemplateSheet = true },
+                                        modifier = Modifier.weight(1f).testTag("status_empty_canvas_templates_button")
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CanvasQuickStartPill(
+                                        label = "Müzik",
+                                        icon = Icons.Rounded.MusicNote,
+                                        onClick = {
+                                            isComposerMusicPlaying = false
+                                            showMusicPickerSheet = true
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CanvasQuickStartPill(
+                                        label = "Etiketle",
+                                        icon = Icons.Rounded.AlternateEmail,
+                                        onClick = { showTagPeopleSheet = true },
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }
@@ -835,6 +1058,7 @@ fun VerticalStatusComposerScreen(
                             val isSelected = selectedOverlayId == item.id
                             val isEmoji = item.kind == "EMOJI"
                             val isGif = item.kind == "GIF"
+                            val isMention = item.kind == "MENTION"
                             val itemTextColor = parseColorSafe(item.textColorHex, Color.White)
                             val itemBgColor = if (item.bgColorHex == "TRANSPARENT" || item.bgColorHex.isBlank()) {
                                 Color.Transparent
@@ -899,9 +1123,28 @@ fun VerticalStatusComposerScreen(
                                             Modifier
                                         }
                                     )
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (isEmoji || isGif) Color.Transparent else itemBgColor)
-                                    .padding(horizontal = if (isEmoji || isGif) 4.dp else 12.dp, vertical = if (isEmoji || isGif) 4.dp else 7.dp)
+                                    .clip(if (isMention) RoundedCornerShape(50) else RoundedCornerShape(14.dp))
+                                    .then(
+                                        when {
+                                            isEmoji || isGif -> Modifier.background(Color.Transparent)
+                                            isMention -> Modifier.background(
+                                                Brush.horizontalGradient(listOf(PrimaryBlue, Turquoise.copy(alpha = 0.92f)))
+                                            )
+                                            else -> Modifier.background(itemBgColor)
+                                        }
+                                    )
+                                    .padding(
+                                        horizontal = when {
+                                            isEmoji || isGif -> 4.dp
+                                            isMention -> 13.dp
+                                            else -> 12.dp
+                                        },
+                                        vertical = when {
+                                            isEmoji || isGif -> 4.dp
+                                            isMention -> 7.dp
+                                            else -> 7.dp
+                                        }
+                                    )
                             ) {
                                 when {
                                     isGif -> {
@@ -919,6 +1162,26 @@ fun VerticalStatusComposerScreen(
                                             text = item.text,
                                             fontSize = item.fontSizeSp.toInt().coerceIn(28, 56).sp
                                         )
+                                    }
+                                    isMention -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AlternateEmail,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = item.text.trim().removePrefix("@"),
+                                                color = Color.White,
+                                                fontSize = item.fontSizeSp.toInt().coerceIn(14, 28).sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                     else -> {
                                         Text(
@@ -1568,21 +1831,106 @@ fun VerticalStatusComposerScreen(
                     }
                 }
 
-                // 3. Organized Tabbed Studio Dock (Contextual Tray + Unified 4-Tab Bar)
+                // 3. Organized Tabbed Studio Dock (Handle + Summary Strip + Contextual Tray + Unified Tab Bar)
                 Surface(
-                    color = Color(0xFF121A2B),
-                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                    tonalElevation = 6.dp,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                    color = Color(0xFF0E1626).copy(alpha = 0.96f),
+                    shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+                    tonalElevation = 8.dp,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(top = 8.dp, bottom = 10.dp),
+                            .padding(top = 6.dp, bottom = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .width(36.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.22f))
+                        )
+                        val taggedCount = overlays.count { it.kind == "MENTION" }
+                        if (totalLayerCount > 0 || taggedCount > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    onClick = { showLayersSheet = true },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = PrimaryBlue.copy(alpha = 0.20f),
+                                    border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = "$totalLayerCount katman",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                                if (taggedCount > 0) {
+                                    Surface(
+                                        onClick = { showTagPeopleSheet = true },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Turquoise.copy(alpha = 0.18f),
+                                        border = BorderStroke(1.dp, Turquoise.copy(alpha = 0.42f))
+                                    ) {
+                                        Text(
+                                            text = "@ $taggedCount etiket",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Turquoise,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                selectedMusic?.let { music ->
+                                    Surface(
+                                        onClick = {
+                                            isComposerMusicPlaying = false
+                                            showMusicPickerSheet = true
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = PurpleAccent.copy(alpha = 0.18f),
+                                        border = BorderStroke(1.dp, PurpleAccent.copy(alpha = 0.42f))
+                                    ) {
+                                        Text(
+                                            text = "♪ ${music.title.take(18)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                if (hasCanvasAdjustments) {
+                                    Surface(
+                                        onClick = { resetAllTransforms() },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.White.copy(alpha = 0.08f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+                                    ) {
+                                        Text(
+                                            text = "Konumu sıfırla",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         // Contextual Active Tray (Cleanly isolated by active tab; collapses to NONE for canvas focus)
                         AnimatedVisibility(visible = activeDockTab == StudioDockTab.BACKGROUND) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1730,6 +2078,18 @@ fun VerticalStatusComposerScreen(
                                     modifier = Modifier
                                         .width(64.dp)
                                         .testTag("status_add_text_button")
+                                )
+                                val mentionCount = overlays.count { it.kind == "MENTION" }
+                                StudioToolTile(
+                                    label = "Etiketle",
+                                    icon = Icons.Rounded.AlternateEmail,
+                                    accentColor = Color(0xFF38BDF8),
+                                    badgeText = if (mentionCount > 0) mentionCount.toString() else null,
+                                    isActive = mentionCount > 0,
+                                    onClick = { showTagPeopleSheet = true },
+                                    modifier = Modifier
+                                        .width(68.dp)
+                                        .testTag("status_tag_people_button")
                                 )
                                 StudioToolTile(
                                     label = "Çıkartma",
@@ -1880,6 +2240,7 @@ fun VerticalStatusComposerScreen(
         StatusTextOverlayEditorSheet(
             initialItem = editingTextItem,
             previewBgColorHex = bgColorHex,
+            candidateProfiles = candidateProfiles,
             onSave = { saved ->
                 val idx = overlays.indexOfFirst { it.id == saved.id }
                 if (idx >= 0) {
@@ -1893,6 +2254,49 @@ fun VerticalStatusComposerScreen(
                 showTextEditorSheet = false
             },
             onDismiss = { showTextEditorSheet = false }
+        )
+    }
+
+    if (showTagPeopleSheet) {
+        val currentTaggedHandles = overlays
+            .filter { it.kind == "MENTION" }
+            .map { MentionAndPresenceUtils.normalizeUsername(it.text) }
+            .toSet()
+        StatusTagPeopleSheet(
+            candidates = candidateProfiles,
+            selectedHandles = currentTaggedHandles,
+            onToggleUser = { user ->
+                val handle = user.username.trim().ifBlank { return@StatusTagPeopleSheet }
+                val normalized = MentionAndPresenceUtils.normalizeUsername(handle)
+                val existingIdx = overlays.indexOfFirst {
+                    it.kind == "MENTION" && MentionAndPresenceUtils.normalizeUsername(it.text) == normalized
+                }
+                if (existingIdx >= 0) {
+                    val removedId = overlays[existingIdx].id
+                    overlays.removeAt(existingIdx)
+                    if (selectedOverlayId == removedId) selectedOverlayId = null
+                } else {
+                    val staggerY = ((overlays.count { it.kind == "MENTION" } % 4) - 1.5) * 0.09
+                    val newTag = StatusOverlayItem(
+                        id = "mention_${user.uid}",
+                        kind = "MENTION",
+                        text = "@$handle",
+                        fontSizeSp = 17L,
+                        textColorHex = "#FFFFFF",
+                        bgColorHex = "#1D4ED8",
+                        x = 0.0,
+                        y = staggerY.coerceIn(-0.32, 0.32),
+                        scale = 1.0
+                    )
+                    overlays.add(newTag)
+                    selectedOverlayId = newTag.id
+                    isPollSelected = false
+                    isQuestionBoxSelected = false
+                    isQuestionReplySelected = false
+                    isMusicSelected = false
+                }
+            },
+            onDismiss = { showTagPeopleSheet = false }
         )
     }
 
@@ -2189,6 +2593,47 @@ fun VerticalStatusComposerScreen(
 }
 
 @Composable
+private fun CanvasQuickStartPill(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = Color.Black.copy(alpha = 0.28f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.26f)),
+        modifier = modifier.height(48.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Turquoise,
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun StudioSegmentTab(
     label: String,
     icon: ImageVector,
@@ -2198,26 +2643,32 @@ private fun StudioSegmentTab(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(13.dp),
-        color = if (selected) PrimaryBlue else Color.Transparent,
-        modifier = modifier.height(38.dp)
+        shape = RoundedCornerShape(14.dp),
+        color = Color.Transparent,
+        border = if (selected) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+        modifier = modifier.height(42.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (selected) Brush.horizontalGradient(listOf(PrimaryBlue, Turquoise.copy(alpha = 0.90f)))
+                    else Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.05f), Color.White.copy(alpha = 0.05f)))
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
+                tint = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+                color = if (selected) Color.White else Color.White.copy(alpha = 0.76f),
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false
@@ -2238,13 +2689,13 @@ private fun StudioToolTile(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = if (isActive) accentColor.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f),
+        shape = RoundedCornerShape(16.dp),
+        color = if (isActive) accentColor.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f),
         border = BorderStroke(
             width = 1.dp,
-            color = if (isActive) accentColor.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f)
+            color = if (isActive) accentColor.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.10f)
         ),
-        modifier = modifier.height(58.dp)
+        modifier = modifier.height(64.dp)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
@@ -2291,3 +2742,207 @@ private fun StudioToolTile(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StatusTagPeopleSheet(
+    candidates: List<PublicProfile>,
+    selectedHandles: Set<String>,
+    onToggleUser: (PublicProfile) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val filtered = remember(candidates, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) candidates
+        else candidates.filter {
+            it.displayName.lowercase().contains(q) || it.username.lowercase().contains(q)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        properties = nonDismissingModalSheetProperties()
+    ) {
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .padding(horizontal = 18.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AlternateEmail,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Kişi Etiketle",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Etiketlenen kişilere durum paylaşıldığında mesaj gider",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Kapat")
+                }
+            }
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Kullanıcı adı veya isim ara...") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Temizle")
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PrimaryBlue,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("status_tag_people_search_input")
+            )
+
+            if (filtered.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (candidates.isEmpty()) "Etiketlenebilecek kullanıcı yok." else "Aramayla eşleşen kişi bulunamadı.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(290.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(filtered, key = { it.uid }) { user ->
+                        val isTagged = MentionAndPresenceUtils.normalizeUsername(user.username) in selectedHandles
+                        Surface(
+                            onClick = { onToggleUser(user) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isTagged) {
+                                PrimaryBlue.copy(alpha = 0.11f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                            },
+                            border = BorderStroke(
+                                width = if (isTagged) 1.2.dp else 0.7.dp,
+                                color = if (isTagged) {
+                                    PrimaryBlue.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                UserAvatar(user.photoUrl, user.displayName, size = 40.dp)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = user.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        VerifiedAccountBadge(username = user.username, iconSize = 15.dp)
+                                    }
+                                    Text(
+                                        text = "@${user.username}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isTagged) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Etiketlendi",
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AlternateEmail,
+                                        contentDescription = "Etiketle",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("status_tag_people_done_button")
+            ) {
+                Text(
+                    text = if (selectedHandles.isNotEmpty()) "Tamam (${selectedHandles.size} kişi)" else "Tamam",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+

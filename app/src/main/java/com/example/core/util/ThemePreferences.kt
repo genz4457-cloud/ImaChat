@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -39,6 +40,7 @@ data class LocalAppearanceState(
     val fontScale: FontScaleOption = FontScaleOption.MEDIUM,
     val chatWallpaper: String = "DEFAULT",
     val languageCode: String = "tr",
+    val mentionEveryoneNotifications: Boolean = true,
     val chatBackgrounds: Map<String, ChatBackgroundConfig> = emptyMap()
 )
 
@@ -47,6 +49,7 @@ class ThemePreferences(private val context: Context) {
     private val fontScaleKey = stringPreferencesKey("font_scale")
     private val wallpaperKey = stringPreferencesKey("chat_wallpaper")
     private val languageKey = stringPreferencesKey("language_code")
+    private val mentionEveryoneKey = booleanPreferencesKey("mention_everyone_notifications")
     private val chatBackgroundsKey = stringPreferencesKey("chat_backgrounds_json")
 
     val appearanceFlow: Flow<LocalAppearanceState> = context.dataStore.data.map { prefs ->
@@ -55,6 +58,7 @@ class ThemePreferences(private val context: Context) {
             fontScale = safeEnum(prefs[fontScaleKey], FontScaleOption.MEDIUM),
             chatWallpaper = prefs[wallpaperKey] ?: "DEFAULT",
             languageCode = prefs[languageKey] ?: "tr",
+            mentionEveryoneNotifications = prefs[mentionEveryoneKey] ?: true,
             chatBackgrounds = decodeBackgrounds(prefs[chatBackgroundsKey])
         )
     }
@@ -73,6 +77,11 @@ class ThemePreferences(private val context: Context) {
 
     suspend fun setLanguageCode(code: String) {
         context.dataStore.edit { it[languageKey] = code }
+    }
+
+    suspend fun setMentionEveryoneNotifications(enabled: Boolean) {
+        context.dataStore.edit { it[mentionEveryoneKey] = enabled }
+        ImaChatNotificationHelper.setMentionEveryoneEnabled(context, enabled)
     }
 
     suspend fun setChatBackgroundColor(

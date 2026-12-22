@@ -13,6 +13,7 @@ import com.example.core.model.PublicProfile
 import com.example.core.model.SavedPostItem
 import com.example.core.model.UiState
 import com.example.core.model.UserAccount
+import com.example.core.util.PostMetaUtils
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -294,6 +295,54 @@ class ProfileViewModel(
             repository.deletePostComment(postId, commentId)
                 .onFailure {
                     _feedback.value = unwrapFirestoreMessage(it, "Yorum silinemedi.")
+                }
+        }
+    }
+
+    fun togglePostPin(post: ProfilePost) {
+        val currentMeta = PostMetaUtils.parsePostMeta(post.description)
+        val nextPinned = !currentMeta.isPinned
+        val encoded = PostMetaUtils.encodePostDescription(
+            cleanDescription = currentMeta.cleanDescription,
+            isPinned = nextPinned,
+            taggedUsernames = currentMeta.taggedUsernames,
+            pinnedCommentIds = currentMeta.pinnedCommentIds
+        )
+        viewModelScope.launch {
+            repository.updatePostDescriptionMeta(post.id, encoded)
+                .onSuccess {
+                    _feedback.value = if (nextPinned) "Gönderi profilinde sabitlendi." else "Gönderi sabitlemesi kaldırıldı."
+                }
+                .onFailure {
+                    _feedback.value = unwrapFirestoreMessage(it, "Gönderi sabitleme güncellenemedi.")
+                }
+        }
+    }
+
+    fun toggleCommentPin(post: ProfilePost, commentId: String) {
+        val currentMeta = PostMetaUtils.parsePostMeta(post.description)
+        val nextPinnedSet = currentMeta.pinnedCommentIds.toMutableSet()
+        val nowPinned = if (commentId in nextPinnedSet) {
+            nextPinnedSet.remove(commentId)
+            false
+        } else {
+            nextPinnedSet.clear()
+            nextPinnedSet.add(commentId)
+            true
+        }
+        val encoded = PostMetaUtils.encodePostDescription(
+            cleanDescription = currentMeta.cleanDescription,
+            isPinned = currentMeta.isPinned,
+            taggedUsernames = currentMeta.taggedUsernames,
+            pinnedCommentIds = nextPinnedSet
+        )
+        viewModelScope.launch {
+            repository.updatePostDescriptionMeta(post.id, encoded)
+                .onSuccess {
+                    _feedback.value = if (nowPinned) "Yorum sabitlendi." else "Yorum sabitlemesi kaldırıldı."
+                }
+                .onFailure {
+                    _feedback.value = unwrapFirestoreMessage(it, "Yorum sabitleme güncellenemedi.")
                 }
         }
     }

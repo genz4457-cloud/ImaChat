@@ -60,7 +60,10 @@ class SettingsRepository(
             val userUpdates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
             if (privateAccount != null) userUpdates["privateAccount"] = privateAccount
             if (allowMessageWithoutFollow != null) userUpdates["allowMessageWithoutFollow"] = allowMessageWithoutFollow
-            if (onlineNow != null) userUpdates["onlineNow"] = onlineNow
+            if (onlineNow != null) {
+                userUpdates["onlineNow"] = onlineNow
+                userUpdates["lastSeen"] = FieldValue.serverTimestamp()
+            }
 
             val publicUpdates = userUpdates.toMutableMap()
             if (whoCanMessage != null) publicUpdates["whoCanMessage"] = whoCanMessage
@@ -91,6 +94,27 @@ class SettingsRepository(
                     }
                 }
             }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setPresence(online: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        return try {
+            val payload = mapOf<String, Any>(
+                "onlineNow" to online,
+                "lastSeen" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val batch = db.batch()
+            batch.update(db.collection("users").document(uid), payload)
+            batch.update(db.collection("public_profiles").document(uid), payload)
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {

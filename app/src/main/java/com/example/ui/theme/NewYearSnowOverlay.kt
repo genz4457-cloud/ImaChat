@@ -13,10 +13,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -36,40 +36,45 @@ private data class SnowflakeParticle(
 )
 
 /**
- * Lightweight New Year overlay shown ONLY on December 31 & January 1.
- * Draws gentle falling snow and subtle top-edge festive ornament decorations
- * without intercepting touch events.
+ * Understated seasonal snowfall overlay shown on December 30, December 31, January 1, and January 2.
+ * Uses gentle depth-layered snowflakes and an optional whisper-soft winter top mist without
+ * intercepting touch events or crowding top-bar controls.
  */
 @Composable
 fun NewYearSnowOverlay(
     darkTheme: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showTopMist: Boolean = true,
+    intensity: Float = 1f
 ) {
-    val flakes = remember {
-        List(30) { idx ->
+    val clampedIntensity = intensity.coerceIn(0.4f, 1.2f)
+    val flakeCount = (22 * clampedIntensity).toInt().coerceIn(10, 28)
+
+    val flakes = remember(flakeCount) {
+        List(flakeCount) { idx ->
             val layer = idx % 3
             SnowflakeParticle(
-                xFraction = ((idx * 43 + 11) % 96 + 2) / 100f,
-                startYFraction = ((idx * 31 + 5) % 100) / 100f,
+                xFraction = ((idx * 47 + 13) % 94 + 3) / 100f,
+                startYFraction = ((idx * 37 + 9) % 100) / 100f,
                 speedLoops = when (layer) {
                     0 -> 1
                     1 -> 2
                     else -> 3
                 },
-                swayAmplitude = 0.010f + (idx % 4) * 0.004f,
+                swayAmplitude = 0.009f + (idx % 4) * 0.0035f,
                 swayCycles = 1 + (idx % 2),
-                phase = idx * 0.9f,
+                phase = idx * 0.85f,
                 radiusDp = when (layer) {
-                    0 -> 1.6f + (idx % 2) * 0.35f
-                    1 -> 2.3f + (idx % 3) * 0.45f
-                    else -> 3.2f + (idx % 2) * 0.55f
+                    0 -> 1.5f + (idx % 2) * 0.3f
+                    1 -> 2.1f + (idx % 3) * 0.35f
+                    else -> 2.9f + (idx % 2) * 0.45f
                 },
                 alpha = when (layer) {
-                    0 -> 0.32f
-                    1 -> 0.48f
-                    else -> 0.65f
+                    0 -> 0.28f
+                    1 -> 0.44f
+                    else -> 0.60f
                 },
-                isCrystal = layer == 2 && idx % 2 == 0
+                isCrystal = layer == 2 && idx % 3 == 0
             )
         }
     }
@@ -79,35 +84,19 @@ fun NewYearSnowOverlay(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 26_000, easing = LinearEasing),
+            animation = tween(durationMillis = 32_000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "snowfall_cycle"
     )
 
-    val haloColor = if (darkTheme) Color(0xFFD1FAE5) else Color(0xFFBAE6FD)
-    val crystalStrokeColor = if (darkTheme) Color.White else Color(0xFF0284C7)
-    val garlandColor = if (darkTheme) {
-        Color(0xFF34D399).copy(alpha = 0.42f)
+    val haloColor = if (darkTheme) Color(0xFFD1FAE5) else Color(0xFF94A3B8)
+    val coreColor = if (darkTheme) Color.White else Color(0xFFF8FAFC)
+    val crystalStrokeColor = if (darkTheme) Color.White else Color(0xFF64748B)
+    val mistColor = if (darkTheme) {
+        Color(0xFF34D399).copy(alpha = 0.08f)
     } else {
-        Color(0xFF146C43).copy(alpha = 0.32f)
-    }
-    val ornamentColors = remember(darkTheme) {
-        if (darkTheme) {
-            listOf(
-                Color(0xFFFBBF24), // Gold
-                Color(0xFFF87171), // Crimson
-                Color(0xFF34D399), // Pine
-                Color(0xFFBAE6FD)  // Ice
-            )
-        } else {
-            listOf(
-                Color(0xFFD97706), // Gold
-                Color(0xFFDC2626), // Crimson
-                Color(0xFF15803D), // Pine
-                Color(0xFF0284C7)  // Ice
-            )
-        }
+        Color(0xFF146C43).copy(alpha = 0.06f)
     }
 
     Canvas(
@@ -115,62 +104,34 @@ fun NewYearSnowOverlay(
             .fillMaxSize()
             .testTag("new_year_snow_overlay")
     ) {
-        // Subtle top festive garland & tiny ornament lights (non-intrusive at top edge)
-        val topBaseY = 4.dp.toPx()
-        val sag = 10.dp.toPx()
-        val segments = 6
-        val segWidth = size.width / segments
-        val garlandPath = Path().apply {
-            moveTo(0f, topBaseY)
-            for (i in 0 until segments) {
-                val startX = i * segWidth
-                val midX = startX + segWidth * 0.5f
-                val endX = (i + 1) * segWidth
-                quadraticTo(midX, topBaseY + sag, endX, topBaseY)
-            }
-        }
-        drawPath(
-            path = garlandPath,
-            color = garlandColor,
-            style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
-        )
-
-        val bulbCount = 9
-        for (i in 1 until bulbCount) {
-            val frac = i / bulbCount.toFloat()
-            val bx = size.width * frac
-            val localSegFrac = (frac * segments) % 1f
-            val arcDrop = 4f * localSegFrac * (1f - localSegFrac) * sag * 0.5f
-            val by = topBaseY + arcDrop + 2.dp.toPx()
-            val bulbColor = ornamentColors[i % ornamentColors.size]
-            val twinkle = 0.55f + 0.35f * sin(cycle * 6f * PI + i * 1.1).toFloat()
-            drawCircle(
-                color = bulbColor.copy(alpha = twinkle * 0.28f),
-                radius = 5.5.dp.toPx(),
-                center = Offset(bx, by)
-            )
-            drawCircle(
-                color = bulbColor.copy(alpha = twinkle * 0.85f),
-                radius = 2.6.dp.toPx(),
-                center = Offset(bx, by)
+        if (showTopMist) {
+            val mistHeight = 46.dp.toPx()
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(mistColor, Color.Transparent),
+                    startY = 0f,
+                    endY = mistHeight
+                ),
+                topLeft = Offset.Zero,
+                size = Size(size.width, mistHeight)
             )
         }
 
-        // Gentle falling snowflakes
         flakes.forEach { flake ->
             val rawY = (flake.startYFraction + cycle * flake.speedLoops) % 1.0f
-            val cy = (rawY * 1.10f - 0.05f) * size.height
+            val cy = (rawY * 1.12f - 0.06f) * size.height
             val sway = sin(cycle * flake.swayCycles * 2f * PI + flake.phase).toFloat() * flake.swayAmplitude
-            val cx = (flake.xFraction + sway).coerceIn(0.01f, 0.99f) * size.width
+            val cx = (flake.xFraction + sway).coerceIn(0.015f, 0.985f) * size.width
             val r = flake.radiusDp.dp.toPx()
+            val a = (flake.alpha * clampedIntensity).coerceIn(0.15f, 0.72f)
 
             if (flake.isCrystal) {
-                val stroke = 1.05.dp.toPx()
-                val branchColor = crystalStrokeColor.copy(alpha = flake.alpha * (if (darkTheme) 0.65f else 0.42f))
+                val stroke = 0.95.dp.toPx()
+                val branchColor = crystalStrokeColor.copy(alpha = a * (if (darkTheme) 0.62f else 0.42f))
                 for (arm in 0 until 3) {
-                    val angle = arm * (PI / 3.0) + cycle * PI * 0.5 + flake.phase * 0.2
-                    val dx = (cos(angle) * r * 1.3f).toFloat()
-                    val dy = (sin(angle) * r * 1.3f).toFloat()
+                    val angle = arm * (PI / 3.0) + cycle * PI * 0.45 + flake.phase * 0.25
+                    val dx = (cos(angle) * r * 1.28f).toFloat()
+                    val dy = (sin(angle) * r * 1.28f).toFloat()
                     drawLine(
                         color = branchColor,
                         start = Offset(cx - dx, cy - dy),
@@ -180,19 +141,19 @@ fun NewYearSnowOverlay(
                     )
                 }
                 drawCircle(
-                    color = Color.White.copy(alpha = flake.alpha),
-                    radius = r * 0.40f,
+                    color = coreColor.copy(alpha = a),
+                    radius = r * 0.36f,
                     center = Offset(cx, cy)
                 )
             } else {
                 drawCircle(
-                    color = haloColor.copy(alpha = flake.alpha * (if (darkTheme) 0.30f else 0.36f)),
-                    radius = r * 1.40f,
+                    color = haloColor.copy(alpha = a * (if (darkTheme) 0.24f else 0.34f)),
+                    radius = r * 1.45f,
                     center = Offset(cx, cy)
                 )
                 drawCircle(
-                    color = Color.White.copy(alpha = flake.alpha),
-                    radius = r * 0.82f,
+                    color = coreColor.copy(alpha = a),
+                    radius = r * 0.78f,
                     center = Offset(cx, cy)
                 )
             }

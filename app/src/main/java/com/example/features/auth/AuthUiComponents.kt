@@ -29,8 +29,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -48,14 +46,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -92,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.i18n.AppLanguage
 import com.example.ui.components.ImaChatLogo
 import com.example.ui.theme.DeepNavy
+import com.example.ui.theme.LocalIsNewYearSnowTheme
 import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PrimaryBlueDark
@@ -105,9 +101,6 @@ import kotlin.math.sin
 internal data class AuthLocalizedCopy(
     val loginWelcomeTitle: String,
     val registerWelcomeTitle: String,
-    val pillInstantChat: String,
-    val pillVideoCall: String,
-    val pillGroupChat: String,
     val noAccountPrompt: String,
     val hasAccountPrompt: String,
     val strengthWeak: String,
@@ -127,9 +120,6 @@ internal fun authLocalizedCopy(language: AppLanguage): AuthLocalizedCopy = when 
     AppLanguage.EN -> AuthLocalizedCopy(
         loginWelcomeTitle = "Welcome Back",
         registerWelcomeTitle = "Join İmaChat",
-        pillInstantChat = "Instant Chat",
-        pillVideoCall = "Video Calls",
-        pillGroupChat = "Group Rooms",
         noAccountPrompt = "New here?",
         hasAccountPrompt = "Already have an account?",
         strengthWeak = "Weak",
@@ -147,9 +137,6 @@ internal fun authLocalizedCopy(language: AppLanguage): AuthLocalizedCopy = when 
     AppLanguage.DE -> AuthLocalizedCopy(
         loginWelcomeTitle = "Willkommen zurück",
         registerWelcomeTitle = "Bei İmaChat starten",
-        pillInstantChat = "Sofort-Chat",
-        pillVideoCall = "Videoanrufe",
-        pillGroupChat = "Gruppen",
         noAccountPrompt = "Neu hier?",
         hasAccountPrompt = "Schon ein Konto?",
         strengthWeak = "Schwach",
@@ -167,9 +154,6 @@ internal fun authLocalizedCopy(language: AppLanguage): AuthLocalizedCopy = when 
     AppLanguage.FR -> AuthLocalizedCopy(
         loginWelcomeTitle = "Bon retour",
         registerWelcomeTitle = "Rejoindre İmaChat",
-        pillInstantChat = "Chat direct",
-        pillVideoCall = "Appels vidéo",
-        pillGroupChat = "Groupes",
         noAccountPrompt = "Nouveau ici ?",
         hasAccountPrompt = "Déjà un compte ?",
         strengthWeak = "Faible",
@@ -187,9 +171,6 @@ internal fun authLocalizedCopy(language: AppLanguage): AuthLocalizedCopy = when 
     AppLanguage.ES -> AuthLocalizedCopy(
         loginWelcomeTitle = "Bienvenido de nuevo",
         registerWelcomeTitle = "Únete a İmaChat",
-        pillInstantChat = "Chat real",
-        pillVideoCall = "Videollamada",
-        pillGroupChat = "Grupos",
         noAccountPrompt = "¿Nuevo aquí?",
         hasAccountPrompt = "¿Ya tienes cuenta?",
         strengthWeak = "Débil",
@@ -207,9 +188,6 @@ internal fun authLocalizedCopy(language: AppLanguage): AuthLocalizedCopy = when 
     AppLanguage.AR -> AuthLocalizedCopy(
         loginWelcomeTitle = "مرحباً بعودتك",
         registerWelcomeTitle = "انضم إلى İmaChat",
-        pillInstantChat = "دردشة فورية",
-        pillVideoCall = "مكالمات فيديو",
-        pillGroupChat = "مجموعات",
         noAccountPrompt = "جديد هنا؟",
         hasAccountPrompt = "لديك حساب بالفعل؟",
         strengthWeak = "ضعيفة",
@@ -227,9 +205,6 @@ internal fun authLocalizedCopy(language: AppLanguage): AuthLocalizedCopy = when 
     AppLanguage.KU -> AuthLocalizedCopy(
         loginWelcomeTitle = "Bi xêr hatî",
         registerWelcomeTitle = "Tevlî İmaChat bibe",
-        pillInstantChat = "Sohbeta bilez",
-        pillVideoCall = "Vîdyo",
-        pillGroupChat = "Kom",
         noAccountPrompt = "Hesabê te tune?",
         hasAccountPrompt = "Hesabê te heye?",
         strengthWeak = "Lawaz",
@@ -247,9 +222,6 @@ internal fun authLocalizedCopy(language: AppLanguage): AuthLocalizedCopy = when 
     else -> AuthLocalizedCopy(
         loginWelcomeTitle = "Tekrar Hoş Geldin",
         registerWelcomeTitle = "İmaChat'e Katıl",
-        pillInstantChat = "Anlık Sohbet",
-        pillVideoCall = "Görüntülü Arama",
-        pillGroupChat = "Grup Odaları",
         noAccountPrompt = "Hesabın yok mu?",
         hasAccountPrompt = "Zaten hesabın var mı?",
         strengthWeak = "Zayıf",
@@ -292,6 +264,7 @@ internal fun AuthAuroraHeroBackdrop(
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val tertiary = MaterialTheme.colorScheme.tertiary
+    val isNewYearTheme = LocalIsNewYearSnowTheme.current
 
     val infiniteTransition = rememberInfiniteTransition(label = "auth_aurora")
     val drift by infiniteTransition.animateFloat(
@@ -313,6 +286,22 @@ internal fun AuthAuroraHeroBackdrop(
         label = "aurora_pulse"
     )
 
+    val baseGradient = remember(isNewYearTheme) {
+        if (isNewYearTheme) {
+            listOf(
+                Color(0xFF0A1D1F), // Midnight winter pine
+                Color(0xFF10332D), // Deep spruce
+                Color(0xFF162835)  // Cool winter slate
+            )
+        } else {
+            listOf(
+                DeepNavy,
+                PrimaryBlueDark,
+                Color(0xFF1B3568)
+            )
+        }
+    }
+
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -320,11 +309,7 @@ internal fun AuthAuroraHeroBackdrop(
         // Deep brand gradient foundation for razor-sharp contrast in light & dark modes
         drawRect(
             brush = Brush.linearGradient(
-                colors = listOf(
-                    DeepNavy,
-                    PrimaryBlueDark,
-                    Color(0xFF1B3568)
-                ),
+                colors = baseGradient,
                 start = Offset(0f, 0f),
                 end = Offset(w, h)
             )
@@ -423,6 +408,10 @@ internal fun AuthGlowEmblem(
     size: Dp = 84.dp,
     modifier: Modifier = Modifier
 ) {
+    val isNewYearTheme = LocalIsNewYearSnowTheme.current
+    val glowPrimary = if (isNewYearTheme) MaterialTheme.colorScheme.primary else Turquoise
+    val glowSecondary = if (isNewYearTheme) MaterialTheme.colorScheme.tertiary else PurpleAccent
+
     val infiniteTransition = rememberInfiniteTransition(label = "emblem_glow")
     val glowAlpha by infiniteTransition.animateFloat(
         initialValue = 0.28f,
@@ -444,8 +433,8 @@ internal fun AuthGlowEmblem(
                 .background(
                     Brush.radialGradient(
                         listOf(
-                            Turquoise.copy(alpha = glowAlpha),
-                            PurpleAccent.copy(alpha = glowAlpha * 0.55f),
+                            glowPrimary.copy(alpha = glowAlpha),
+                            glowSecondary.copy(alpha = glowAlpha * 0.55f),
                             Color.Transparent
                         )
                     )
@@ -469,65 +458,6 @@ internal fun AuthGlowEmblem(
             contentAlignment = Alignment.Center
         ) {
             ImaChatLogo(size = size)
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun AuthFeatureHighlightsRow(
-    copy: AuthLocalizedCopy,
-    modifier: Modifier = Modifier
-) {
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        AuthGlassFeaturePill(
-            icon = Icons.Rounded.Bolt,
-            label = copy.pillInstantChat
-        )
-        AuthGlassFeaturePill(
-            icon = Icons.Rounded.Videocam,
-            label = copy.pillVideoCall
-        )
-        AuthGlassFeaturePill(
-            icon = Icons.Rounded.Groups,
-            label = copy.pillGroupChat
-        )
-    }
-}
-
-@Composable
-private fun AuthGlassFeaturePill(
-    icon: ImageVector,
-    label: String
-) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = Color.White.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -564,6 +494,21 @@ internal fun AuthModeSegmentedSwitch(
             label = "auth_tab_indicator"
         )
 
+        val isNewYearTheme = LocalIsNewYearSnowTheme.current
+        val indicatorShadowColor = if (isNewYearTheme) MaterialTheme.colorScheme.primary else PrimaryBlue
+        val indicatorGradient = when {
+            isNewYearTheme && isRegisterMode -> listOf(
+                MaterialTheme.colorScheme.primary,
+                MaterialTheme.colorScheme.secondary
+            )
+            isNewYearTheme -> listOf(
+                MaterialTheme.colorScheme.primary,
+                MaterialTheme.colorScheme.tertiary
+            )
+            isRegisterMode -> listOf(PrimaryBlue, PurpleAccent)
+            else -> listOf(PrimaryBlue, Turquoise)
+        }
+
         // Sliding gradient pill indicator
         Box(
             modifier = Modifier
@@ -573,19 +518,11 @@ internal fun AuthModeSegmentedSwitch(
                 .shadow(
                     elevation = 4.dp,
                     shape = RoundedCornerShape(14.dp),
-                    ambientColor = PrimaryBlue.copy(alpha = 0.35f),
-                    spotColor = PrimaryBlue.copy(alpha = 0.35f)
+                    ambientColor = indicatorShadowColor.copy(alpha = 0.35f),
+                    spotColor = indicatorShadowColor.copy(alpha = 0.35f)
                 )
                 .clip(RoundedCornerShape(14.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        if (isRegisterMode) {
-                            listOf(PrimaryBlue, PurpleAccent)
-                        } else {
-                            listOf(PrimaryBlue, Turquoise)
-                        }
-                    )
-                )
+                .background(Brush.horizontalGradient(indicatorGradient))
         )
 
         Row(modifier = Modifier.fillMaxSize()) {

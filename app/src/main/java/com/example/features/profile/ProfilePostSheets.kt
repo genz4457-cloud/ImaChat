@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -37,10 +38,12 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ModeComment
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
+import com.example.core.util.PostMetaUtils
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -165,7 +168,10 @@ fun PostPhotoViewerDialog(
                 }
             }
 
-            if (post.title.isNotBlank() || post.description.isNotBlank()) {
+            val cleanViewerDescription = remember(post.description) {
+                PostMetaUtils.cleanDescription(post.description)
+            }
+            if (post.title.isNotBlank() || cleanViewerDescription.isNotBlank()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -186,9 +192,9 @@ fun PostPhotoViewerDialog(
                             color = Color.White
                         )
                     }
-                    if (post.description.isNotBlank()) {
+                    if (cleanViewerDescription.isNotBlank()) {
                         Text(
-                            text = post.description,
+                            text = cleanViewerDescription,
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.88f)
                         )
@@ -335,13 +341,21 @@ fun PostCommentsSheet(
     comments: List<PostComment>,
     onSendComment: (String) -> Unit,
     onDeleteComment: (String) -> Unit,
+    onTogglePinComment: (String) -> Unit = {},
     onUserClick: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
     var commentText by remember { mutableStateOf("") }
+    var replyingToRootComment by remember { mutableStateOf<PostComment?>(null) }
+    var replyingToUsername by remember { mutableStateOf("") }
     val showNumericCount = isOwner || !post.hideCommentCount
+
+    val postMeta = remember(post.description) { PostMetaUtils.parsePostMeta(post.description) }
+    val threads = remember(comments, postMeta.pinnedCommentIds) {
+        PostMetaUtils.groupCommentsIntoThreads(comments, postMeta.pinnedCommentIds)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -415,7 +429,7 @@ fun PostCommentsSheet(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            if (comments.isEmpty()) {
+            if (threads.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -433,105 +447,75 @@ fun PostCommentsSheet(
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 330.dp)
+                        .heightIn(max = 350.dp)
                         .lazyListScrollbar(listState),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(comments, key = { it.id }) { comment ->
-                        val authorLabel = comment.commenterDisplayName.ifBlank {
-                            comment.commenterUsername.ifBlank { "Kullanıcı" }
-                        }
-                        val canDelete = isOwner || comment.commenterUid == currentUserId
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-                            modifier = Modifier.fillMaxWidth()
+                    items(threads, key = { it.root.id }) { thread ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Box(
-                                    modifier = Modifier.clickable {
-                                        if (comment.commenterUid.isNotBlank()) {
-                                            onUserClick(comment.commenterUid)
-                                        }
+                            PostCommentItemCard(
+                                comment = thread.root,
+                                displayText = thread.rootParsed.displayText,
+                                isPinned = thread.isPinned,
+                                isReply = false,
+                                canPin = isOwner,
+                                canDelete = isOwner || thread.root.commenterUid == currentUserId,
+                                allowReply = post.allowComments,
+                                onTogglePin = { onTogglePinComment(thread.root.id) },
+                                onReply = {
+                                    replyingToRootComment = thread.root
+                                    replyingToUsername = thread.root.commenterUsername.ifBlank {
+                                        thread.root.commenterDisplayName.ifBlank { "Kullanıcı" }
                                     }
+                                },
+                                onDelete = { onDeleteComment(thread.root.id) },
+                                onUserClick = onUserClick
+                            )
+
+                            if (thread.replies.isNotEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 26.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    UserAvatar(
-                                        photoUrl = comment.commenterPhotoUrl,
-                                        displayName = authorLabel,
-                                        size = 36.dp
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = authorLabel,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier
-                                                .weight(1f, fill = false)
-                                                .clickable {
-                                                    if (comment.commenterUid.isNotBlank()) {
-                                                        onUserClick(comment.commenterUid)
-                                                    }
-                                                }
-                                        )
-                                        if (comment.commenterUsername.isNotBlank()) {
-                                            VerifiedAccountBadge(
-                                                username = comment.commenterUsername,
-                                                iconSize = 14.dp
+                                    thread.replies.forEach { (replyComment, parsedReply) ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(top = 12.dp, end = 8.dp)
+                                                    .width(2.dp)
+                                                    .height(26.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(PrimaryBlue.copy(alpha = 0.35f))
                                             )
-                                        }
-                                        Text(
-                                            text = DateFormatUtils.formatChatListTime(comment.createdAt),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = comment.text,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                    if (post.allowComments && comment.commenterUsername.isNotBlank()) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = "Yanıtla",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = PrimaryBlue,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.clickable {
-                                                val prefix = "@${comment.commenterUsername} "
-                                                if (!commentText.startsWith(prefix)) {
-                                                    commentText = prefix + commentText
-                                                }
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                PostCommentItemCard(
+                                                    comment = replyComment,
+                                                    displayText = parsedReply.displayText,
+                                                    isPinned = false,
+                                                    isReply = true,
+                                                    canPin = false,
+                                                    canDelete = isOwner || replyComment.commenterUid == currentUserId,
+                                                    allowReply = post.allowComments,
+                                                    onTogglePin = {},
+                                                    onReply = {
+                                                        replyingToRootComment = thread.root
+                                                        replyingToUsername = replyComment.commenterUsername.ifBlank {
+                                                            replyComment.commenterDisplayName.ifBlank { "Kullanıcı" }
+                                                        }
+                                                    },
+                                                    onDelete = { onDeleteComment(replyComment.id) },
+                                                    onUserClick = onUserClick
+                                                )
                                             }
-                                        )
-                                    }
-                                }
-                                if (canDelete) {
-                                    IconButton(
-                                        onClick = { onDeleteComment(comment.id) },
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .testTag("delete_post_comment_${comment.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Yorumu sil",
-                                            tint = ErrorRed,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        }
                                     }
                                 }
                             }
@@ -543,6 +527,48 @@ fun PostCommentsSheet(
             if (post.allowComments) {
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                if (replyingToRootComment != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = PrimaryBlue.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("comment_replying_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "@$replyingToUsername yorumuna yanıt veriliyor",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PrimaryBlue,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = {
+                                    replyingToRootComment = null
+                                    replyingToUsername = ""
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Yanıtı iptal et",
+                                    tint = PrimaryBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -551,8 +577,13 @@ fun PostCommentsSheet(
                 ) {
                     OutlinedTextField(
                         value = commentText,
-                        onValueChange = { if (it.length <= 500) commentText = it },
-                        placeholder = { Text("Yorum yaz...") },
+                        onValueChange = { if (it.length <= 420) commentText = it },
+                        placeholder = {
+                            Text(
+                                if (replyingToRootComment != null) "Yanıt yaz..."
+                                else "Yorum yaz..."
+                            )
+                        },
                         singleLine = false,
                         maxLines = 3,
                         shape = RoundedCornerShape(14.dp),
@@ -564,8 +595,16 @@ fun PostCommentsSheet(
                         onClick = {
                             val clean = commentText.trim()
                             if (clean.isNotEmpty()) {
-                                onSendComment(clean)
+                                val targetParent = replyingToRootComment
+                                val payload = if (targetParent != null) {
+                                    PostMetaUtils.encodeReplyComment(targetParent.id, clean)
+                                } else {
+                                    clean
+                                }
+                                onSendComment(payload)
                                 commentText = ""
+                                replyingToRootComment = null
+                                replyingToUsername = ""
                             }
                         },
                         enabled = commentText.isNotBlank(),
@@ -589,6 +628,175 @@ fun PostCommentsSheet(
     }
 }
 
+@Composable
+private fun PostCommentItemCard(
+    comment: PostComment,
+    displayText: String,
+    isPinned: Boolean,
+    isReply: Boolean,
+    canPin: Boolean,
+    canDelete: Boolean,
+    allowReply: Boolean,
+    onTogglePin: () -> Unit,
+    onReply: () -> Unit,
+    onDelete: () -> Unit,
+    onUserClick: (String) -> Unit
+) {
+    val authorLabel = comment.commenterDisplayName.ifBlank {
+        comment.commenterUsername.ifBlank { "Kullanıcı" }
+    }
+    Surface(
+        shape = RoundedCornerShape(if (isReply) 12.dp else 14.dp),
+        color = when {
+            isPinned -> PrimaryBlue.copy(alpha = 0.08f)
+            isReply -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        },
+        border = if (isPinned) BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.32f)) else null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(if (isReply) "post_reply_${comment.id}" else "post_comment_${comment.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = if (isReply) 8.dp else 10.dp)
+        ) {
+            if (isPinned) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(bottom = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = "Sabitlenmiş yorum",
+                        tint = PrimaryBlue,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = "Sabitlenmiş yorum",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PrimaryBlue,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    modifier = Modifier.clickable {
+                        if (comment.commenterUid.isNotBlank()) {
+                            onUserClick(comment.commenterUid)
+                        }
+                    }
+                ) {
+                    UserAvatar(
+                        photoUrl = comment.commenterPhotoUrl,
+                        displayName = authorLabel,
+                        size = if (isReply) 28.dp else 36.dp
+                    )
+                }
+                Spacer(modifier = Modifier.width(if (isReply) 8.dp else 10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = authorLabel,
+                            style = if (isReply) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clickable {
+                                    if (comment.commenterUid.isNotBlank()) {
+                                        onUserClick(comment.commenterUid)
+                                    }
+                                }
+                        )
+                        if (comment.commenterUsername.isNotBlank()) {
+                            VerifiedAccountBadge(
+                                username = comment.commenterUsername,
+                                iconSize = 14.dp
+                            )
+                        }
+                        Text(
+                            text = DateFormatUtils.formatChatListTime(comment.createdAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = displayText,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (allowReply) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Yanıtla",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PrimaryBlue,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clickable(onClick = onReply)
+                                    .padding(vertical = 2.dp)
+                                    .testTag("reply_post_comment_${comment.id}")
+                            )
+                            if (canPin) {
+                                Text(
+                                    text = if (isPinned) "Sabitlemeyi kaldır" else "Sabitle",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isPinned) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clickable(onClick = onTogglePin)
+                                        .padding(vertical = 2.dp)
+                                        .testTag("pin_post_comment_${comment.id}")
+                                )
+                            }
+                        }
+                    } else if (canPin) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (isPinned) "Sabitlemeyi kaldır" else "Sabitle",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isPinned) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clickable(onClick = onTogglePin)
+                                .padding(vertical = 2.dp)
+                                .testTag("pin_post_comment_${comment.id}")
+                        )
+                    }
+                }
+                if (canDelete) {
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("delete_post_comment_${comment.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Yorumu sil",
+                            tint = ErrorRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PostShareSheet(
@@ -601,6 +809,7 @@ fun PostShareSheet(
     errorMessage: String? = null,
     onShareToChat: (ChatRoom, String) -> Unit,
     onShareToUser: (PublicProfile, String) -> Unit,
+    onShareToStory: (() -> Unit)? = null,
     onSystemShare: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -688,6 +897,44 @@ fun PostShareSheet(
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "Kapat")
+                }
+            }
+
+            if (onShareToStory != null) {
+                Surface(
+                    onClick = onShareToStory,
+                    enabled = sendingTargetKey == null,
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Transparent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("post_share_to_story_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Brush.linearGradient(listOf(PrimaryBlue, Turquoise))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoStories,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = "Hikayeye Ekle",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
             }
 
