@@ -10,7 +10,6 @@ import kotlinx.coroutines.launch
 
 data class AuthUiState(
     val isLoading: Boolean = false,
-    val loadingDemoUsername: String? = null,
     val switchingAccountUid: String? = null,
     val passwordPromptTarget: SavedAccountEntry? = null,
     val passwordPromptReason: String? = null,
@@ -90,41 +89,15 @@ class AuthViewModel(
 
     fun login(identifier: String, password: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, loadingDemoUsername = null, errorMessage = null, infoMessage = null) }
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
             val result = repository.loginWithEmailOrUsername(identifier, password)
             result.onSuccess {
-                _uiState.update { it.copy(isLoading = false, loadingDemoUsername = null) }
+                _uiState.update { it.copy(isLoading = false) }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        loadingDemoUsername = null,
                         errorMessage = err.message ?: "Giriş yapılamadı."
-                    )
-                }
-            }
-        }
-    }
-
-    fun loginWithDemo(demo: DemoAccount) {
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isLoading = true,
-                    loadingDemoUsername = demo.username,
-                    errorMessage = null,
-                    infoMessage = null
-                )
-            }
-            val result = repository.loginWithDemoAccount(demo)
-            result.onSuccess {
-                _uiState.update { it.copy(isLoading = false, loadingDemoUsername = null) }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        loadingDemoUsername = null,
-                        errorMessage = err.message ?: "Demo girişi yapılamadı."
                     )
                 }
             }

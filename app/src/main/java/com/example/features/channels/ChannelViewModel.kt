@@ -217,10 +217,11 @@ class ChannelViewModel(
         channel: Channel,
         senderProfile: PublicProfile,
         text: String,
-        mediaUrl: String = ""
+        mediaUrl: String = "",
+        mediaName: String = ""
     ) {
         viewModelScope.launch {
-            repository.sendChannelMessage(channel, senderProfile, text, mediaUrl)
+            repository.sendChannelMessage(channel, senderProfile, text, mediaUrl, mediaName)
                 .onFailure { _feedback.value = unwrapFirestoreMessage(it, it.message ?: "Mesaj gönderilemedi.") }
         }
     }

@@ -6,8 +6,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,14 +22,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,7 +58,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -680,6 +688,9 @@ private fun CallsSettingsContent(
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
 
     SectionCard {
         Text("Kimler Beni Arayabilir?", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -700,9 +711,9 @@ private fun CallsSettingsContent(
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = when (currentWhoCanCall) {
-                WhoCanCall.EVERYONE -> "Engellemediğiniz tüm İmaChat kullanıcıları sizi sesli arayabilir."
-                WhoCanCall.FOLLOWERS -> "Yalnızca sizi takip eden kullanıcılar sizi sesli arayabilir."
-                WhoCanCall.NOBODY -> "Hiç kimse sizi sesli arayamaz; siz dilediğiniz kişiyi arayabilirsiniz."
+                WhoCanCall.EVERYONE -> "Engellemediğiniz tüm İmaChat kullanıcıları sizi sesli veya görüntülü arayabilir."
+                WhoCanCall.FOLLOWERS -> "Yalnızca sizi takip eden kullanıcılar sizi sesli veya görüntülü arayabilir."
+                WhoCanCall.NOBODY -> "Hiç kimse sizi arayamaz; siz dilediğiniz kişiyi arayabilirsiniz."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -711,7 +722,7 @@ private fun CallsSettingsContent(
 
     ToggleCard(
         title = "Arama Bildirimleri",
-        subtitle = "Gelen sesli aramaları ekranda ve zil sesiyle bildir",
+        subtitle = "Gelen sesli ve görüntülü aramaları ekranda ve zil sesiyle bildir",
         checked = settings.callNotifications,
         switchTestTag = "settings_call_notifications_switch",
         onCheckedChange = { settingsViewModel.updateSetting("callNotifications", it) }
@@ -732,17 +743,30 @@ private fun CallsSettingsContent(
     )
     ToggleCard(
         title = "Aramada Titreşim",
-        subtitle = "Gelen sesli aramalarda cihazı titret",
+        subtitle = "Gelen sesli ve görüntülü aramalarda cihazı titret",
         checked = settings.callVibrate,
         switchTestTag = "settings_call_vibrate_switch",
         onCheckedChange = { settingsViewModel.updateSetting("callVibrate", it) }
     )
 
-    ActionRowCard(
-        "Mikrofon İzni",
-        "Sesli görüşmeler için mikrofon iznini yönetmek üzere dokunun"
+    IconActionRowCard(
+        icon = Icons.Rounded.Call,
+        iconTint = Color(0xFF10B981),
+        title = "Sesli Arama (Mikrofon İzni)",
+        subtitle = "Sesli görüşmeler için mikrofon iznini yönetmek üzere dokunun",
+        testTag = "settings_voice_call_permission_row"
     ) {
         micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    IconActionRowCard(
+        icon = Icons.Rounded.Videocam,
+        iconTint = PurpleAccent,
+        title = "Görüntülü Arama (Kamera İzni)",
+        subtitle = "Görüntülü görüşmeler için kamera iznini yönetmek üzere dokunun",
+        testTag = "settings_video_call_permission_row"
+    ) {
+        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
     }
 }
 
@@ -1078,6 +1102,53 @@ private fun ActionRowCard(
         Column(modifier = Modifier.padding(16.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = PrimaryBlue)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun IconActionRowCard(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(iconTint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = iconTint, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

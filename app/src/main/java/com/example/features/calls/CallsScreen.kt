@@ -33,8 +33,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallMade
 import androidx.compose.material.icons.automirrored.rounded.CallMissed
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
+import androidx.compose.material.icons.automirrored.rounded.MissedVideoCall
 import androidx.compose.material.icons.rounded.AddIcCall
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
@@ -67,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.model.CallMediaType
 import com.example.core.model.CallStatus
 import com.example.core.model.PublicProfile
 import com.example.core.model.VoiceCall
@@ -81,6 +84,7 @@ import com.example.ui.components.imeAwareModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
+import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
 
 private enum class CallFilterTab(val label: String) {
@@ -97,7 +101,7 @@ fun CallsScreen(
     currentUid: String,
     directoryProfiles: List<PublicProfile>,
     blockedUids: Set<String>,
-    onStartCall: (PublicProfile) -> Unit,
+    onStartCall: (PublicProfile, isVideo: Boolean) -> Unit,
     onOpenUserProfile: (String) -> Unit,
     onOpenCallSettings: () -> Unit
 ) {
@@ -263,7 +267,11 @@ fun CallsScreen(
                                     displayName = peerDisplayName,
                                     photoUrl = peerPhoto
                                 )
-                                onStartCall(targetProfile)
+                                val isVideo = call.mediaType.equals(
+                                    com.example.core.model.CallMediaType.VIDEO.name,
+                                    ignoreCase = true
+                                )
+                                onStartCall(targetProfile, isVideo)
                             },
                             onDeleteClick = { callsViewModel.hideCallFromHistory(call.id) }
                         )
@@ -279,9 +287,9 @@ fun CallsScreen(
             directoryProfiles = directoryProfiles,
             blockedUids = blockedUids,
             callsViewModel = callsViewModel,
-            onStartCall = { target ->
+            onStartCall = { target, isVideo ->
                 showNewCallSheet = false
-                onStartCall(target)
+                onStartCall(target, isVideo)
             },
             onDismiss = { showNewCallSheet = false }
         )
@@ -304,8 +312,12 @@ private fun CallHistoryRowCard(
         call.status == CallStatus.BUSY.name ||
         call.status == CallStatus.CANCELLED.name
     val isMissedForMe = !isOutgoing && isMissedOrRejected
+    val isVideo = call.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
+    val kindLabel = if (isVideo) "görüntülü" else "sesli"
 
     val statusIcon = when {
+        isVideo && isMissedForMe -> Icons.AutoMirrored.Rounded.MissedVideoCall
+        isVideo -> Icons.Rounded.Videocam
         isMissedForMe -> Icons.AutoMirrored.Rounded.CallMissed
         isOutgoing -> Icons.AutoMirrored.Rounded.CallMade
         else -> Icons.AutoMirrored.Rounded.CallReceived
@@ -316,13 +328,13 @@ private fun CallHistoryRowCard(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val statusText = when {
-        call.status == CallStatus.RINGING.name -> if (isOutgoing) "Aranıyor..." else "Gelen arama"
-        call.status == CallStatus.MISSED.name -> if (isOutgoing) "Cevap yok" else "Cevapsız arama"
+        call.status == CallStatus.RINGING.name -> if (isOutgoing) "Aranıyor... ($kindLabel)" else "Gelen $kindLabel arama"
+        call.status == CallStatus.MISSED.name -> if (isOutgoing) "Cevap yok" else "Cevapsız $kindLabel arama"
         call.status == CallStatus.REJECTED.name -> if (isOutgoing) "Reddedildi" else "Reddettiniz"
-        call.status == CallStatus.CANCELLED.name -> if (isOutgoing) "İptal edildi" else "Cevapsız arama"
+        call.status == CallStatus.CANCELLED.name -> if (isOutgoing) "İptal edildi" else "Cevapsız $kindLabel arama"
         call.status == CallStatus.BUSY.name -> "Meşgul"
-        call.durationSec > 0L -> "${if (isOutgoing) "Giden" else "Gelen"} • ${formatCallDuration(call.durationSec)}"
-        else -> if (isOutgoing) "Giden arama" else "Gelen arama"
+        call.durationSec > 0L -> "${if (isOutgoing) "Giden" else "Gelen"} $kindLabel • ${formatCallDuration(call.durationSec)}"
+        else -> if (isOutgoing) "Giden $kindLabel arama" else "Gelen $kindLabel arama"
     }
 
     Surface(
@@ -411,17 +423,18 @@ private fun CallHistoryRowCard(
                     .size(48.dp)
                     .testTag("call_history_recall_${call.id}")
             ) {
+                val recallTint = if (isVideo) PurpleAccent else Color(0xFF10B981)
                 Box(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF10B981).copy(alpha = 0.14f)),
+                        .background(recallTint.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Call,
-                        contentDescription = "Geri ara",
-                        tint = Color(0xFF10B981),
+                        imageVector = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                        contentDescription = if (isVideo) "Görüntülü geri ara" else "Geri ara",
+                        tint = recallTint,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -437,7 +450,7 @@ private fun NewVoiceCallSheet(
     directoryProfiles: List<PublicProfile>,
     blockedUids: Set<String>,
     callsViewModel: CallsViewModel,
-    onStartCall: (PublicProfile) -> Unit,
+    onStartCall: (PublicProfile, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -468,7 +481,7 @@ private fun NewVoiceCallSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Sesli Arama Başlat",
+                text = "Yeni Arama Başlat",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -502,7 +515,7 @@ private fun NewVoiceCallSheet(
                         val allowed = callsViewModel.canCallUser(user)
                         val restriction = safeEnum(user.whoCanCall, WhoCanCall.EVERYONE)
                         Surface(
-                            onClick = { onStartCall(user) },
+                            onClick = { onStartCall(user, false) },
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier
@@ -512,7 +525,7 @@ private fun NewVoiceCallSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 UserAvatar(
@@ -543,22 +556,64 @@ private fun NewVoiceCallSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (allowed) Color(0xFF10B981).copy(alpha = 0.14f)
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (allowed) Icons.Rounded.Call else Icons.Rounded.Lock,
-                                        contentDescription = if (allowed) "Ara" else "Aramaya kapalı",
-                                        tint = if (allowed) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                if (allowed) {
+                                    IconButton(
+                                        onClick = { onStartCall(user, false) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("new_voice_call_${user.uid}")
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF10B981).copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Call,
+                                                contentDescription = "Sesli ara",
+                                                tint = Color(0xFF10B981),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onStartCall(user, true) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("new_video_call_${user.uid}")
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(PurpleAccent.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Videocam,
+                                                contentDescription = "Görüntülü ara",
+                                                tint = PurpleAccent,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = "Aramaya kapalı",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

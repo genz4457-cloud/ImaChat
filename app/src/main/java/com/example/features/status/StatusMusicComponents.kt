@@ -96,8 +96,8 @@ import com.example.core.model.MusicDisplayStyle
 import com.example.core.model.StatusMusicTrack
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GradientIconBadge
-import com.example.ui.components.ImeDismissOnBackEffect
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.ModalSheetImeBackHandler
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
@@ -213,17 +213,18 @@ fun YouTubeMusicPickerSheet(
         tracks.filter { it.videoId.isNotBlank() }.distinctBy { it.videoId }
     }
 
+    val dismissSheet = {
+        isPreviewPlaying = false
+        previewVideoId = null
+        onDismiss()
+    }
     ModalBottomSheet(
-        onDismissRequest = {
-            isPreviewPlaying = false
-            previewVideoId = null
-            onDismiss()
-        },
+        onDismissRequest = dismissSheet,
         sheetState = sheetState,
-        properties = imeAwareModalSheetProperties(),
+        properties = nonDismissingModalSheetProperties(),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = dismissSheet)
         Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f).imePadding()) {
             // Hidden Audio-Only Engine (never renders any video UI)
             if (!previewVideoId.isNullOrBlank()) {

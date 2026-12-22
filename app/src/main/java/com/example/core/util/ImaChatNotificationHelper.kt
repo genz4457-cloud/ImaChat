@@ -216,7 +216,9 @@ object ImaChatNotificationHelper {
         soundEnabled: Boolean = true,
         vibrateEnabled: Boolean = true,
         chatId: String? = null,
-        deduplicate: Boolean = false
+        deduplicate: Boolean = false,
+        isVideo: Boolean = false,
+        isGroup: Boolean = false
     ): Boolean {
         if (callId.isBlank() || !hasNotificationPermission(context)) return false
         ensureChannel(context)
@@ -230,7 +232,12 @@ object ImaChatNotificationHelper {
         val displayTitle = callerName.trim()
             .ifBlank { callerUsername.trim().takeIf { it.isNotEmpty() }?.let { "@$it" }.orEmpty() }
             .ifBlank { "İmaChat Kullanıcısı" }
-        val body = "Gelen sesli arama..."
+        val body = when {
+            isGroup && isVideo -> "Gelen görüntülü grup araması..."
+            isGroup -> "Gelen sesli grup araması..."
+            isVideo -> "Gelen görüntülü arama..."
+            else -> "Gelen sesli arama..."
+        }
         val notifId = callNotificationId(callId)
 
         val intent = Intent(context, MainActivity::class.java).apply {

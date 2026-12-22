@@ -480,7 +480,8 @@ class ChannelRepository(
         channel: Channel,
         senderProfile: PublicProfile,
         text: String,
-        mediaUrl: String = ""
+        mediaUrl: String = "",
+        mediaName: String = ""
     ): Result<Unit> {
         val cleanText = text.trim()
         if (cleanText.isEmpty() && mediaUrl.isBlank()) {
@@ -513,12 +514,20 @@ class ChannelRepository(
                 "senderDisplayLabel" to resolvedSenderLabel,
                 "text" to cleanText.take(4000),
                 "mediaUrl" to mediaUrl,
+                "mediaName" to mediaName.take(200),
                 "reactionCounts" to emptyMap<String, Long>(),
                 "edited" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            val preview = cleanText.ifBlank { "📷 Fotoğraf" }.take(500)
+            val preview = cleanText.ifBlank {
+                when {
+                    mediaName.isNotBlank() -> "📎 ${mediaName.take(80)}"
+                    mediaUrl.startsWith("data:image") -> "📷 Fotoğraf"
+                    mediaUrl.isNotBlank() -> "📎 Dosya"
+                    else -> ""
+                }
+            }.take(500)
             val batch = db.batch()
             batch.set(msgRef, msgPayload)
             batch.update(

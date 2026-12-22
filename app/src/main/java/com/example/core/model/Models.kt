@@ -34,6 +34,11 @@ enum class WhoCanCall(val label: String) {
     NOBODY("Hiç Kimse")
 }
 
+enum class CallMediaType {
+    AUDIO,
+    VIDEO
+}
+
 enum class CallStatus {
     RINGING, ACCEPTED, REJECTED, ENDED, MISSED, BUSY, CANCELLED
 }
@@ -222,6 +227,7 @@ data class ChatRoom(
     val groupPhotoUrl: String = "",
     val inviteCode: String = "",
     val onlyAdminsCanMessage: Boolean = false,
+    val onlyAdminsCanCall: Boolean = false,
     val memberUids: List<String> = emptyList(),
     val leftMemberUids: List<String> = emptyList(),
     val adminUids: List<String> = emptyList(),
@@ -627,6 +633,7 @@ data class ChannelMessage(
     val senderDisplayLabel: String = "",
     val text: String = "",
     val mediaUrl: String = "",
+    val mediaName: String = "",
     val reactionCounts: Map<String, Long> = emptyMap(),
     val edited: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -719,6 +726,7 @@ data class VoiceCall(
     val calleeUsername: String = "",
     val calleeDisplayName: String = "",
     val calleePhotoUrl: String = "",
+    val mediaType: String = CallMediaType.AUDIO.name,
     val status: String = CallStatus.RINGING.name,
     val offerSdp: String = "",
     val answerSdp: String = "",
@@ -741,3 +749,42 @@ data class CallIceCandidate(
     val candidate: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+enum class GroupCallStatus {
+    RINGING, ACTIVE, ENDED
+}
+
+@Keep
+@IgnoreExtraProperties
+data class GroupVoiceCall(
+    @DocumentId val id: String = "",
+    val chatId: String = "",
+    val groupName: String = "",
+    val groupPhotoUrl: String = "",
+    val starterUid: String = "",
+    val starterUsername: String = "",
+    val starterDisplayName: String = "",
+    val starterPhotoUrl: String = "",
+    val mediaType: String = CallMediaType.AUDIO.name,
+    val participantUids: List<String> = emptyList(),
+    val joinedUids: List<String> = emptyList(),
+    val declinedUids: List<String> = emptyList(),
+    val memberSummaries: Map<String, Map<String, Any?>> = emptyMap(),
+    val status: String = GroupCallStatus.RINGING.name,
+    val durationSec: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val endedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupCallPeerSignal(
+    @DocumentId val id: String = "",
+    val fromUid: String = "",
+    val toUid: String = "",
+    val offerSdp: String = "",
+    val answerSdp: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+

@@ -200,10 +200,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.core.i18n.LocalAppStrings
+import com.example.core.model.CallMediaType
 import com.example.core.model.CallStatus
 import com.example.core.model.ChatMessage
 import com.example.core.model.ChatRoom
 import com.example.core.model.ChatType
+import com.example.core.model.GroupVoiceCall
 import com.example.core.model.MessageType
 import com.example.core.model.PublicProfile
 import com.example.core.model.StatusType
@@ -262,7 +264,11 @@ fun ChatDetailScreen(
     onOpenGroupInviteLink: (String) -> Unit = {},
     onBlockUser: (PublicProfile) -> Unit,
     onReport: (String, String, String, String) -> Unit,
-    onStartVoiceCall: ((PublicProfile) -> Unit)? = null
+    onStartVoiceCall: ((PublicProfile) -> Unit)? = null,
+    onStartVideoCall: ((PublicProfile) -> Unit)? = null,
+    activeGroupCall: GroupVoiceCall? = null,
+    onStartGroupCall: ((ChatRoom, CallMediaType) -> Unit)? = null,
+    onJoinGroupCall: ((GroupVoiceCall) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -343,7 +349,6 @@ fun ChatDetailScreen(
     var showGroupMembersSheet by remember { mutableStateOf(false) }
     var showBackgroundSheet by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
-    var showVideoCallComingSoon by remember { mutableStateOf(false) }
     var reportTargetId by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reportTargetDetails by remember { mutableStateOf("") }
     var transferAdminTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -481,11 +486,28 @@ fun ChatDetailScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val copied = withContext(Dispatchers.IO) {
-                    MediaUtils.copyMediaToAppCache(context, uri, "doc")
+                val prepared = withContext(Dispatchers.IO) {
+                    val copied = MediaUtils.copyMediaToAppCache(context, uri, "doc")
+                        ?: return@withContext null
+                    val (fileUriStr, name) = copied
+                    val path = Uri.parse(fileUriStr).path
+                    val file = path?.let { java.io.File(it) }
+                    if (file == null || !file.exists()) return@withContext null
+                    val mime = context.contentResolver.getType(uri)
+                        ?: MediaUtils.guessMimeFromName(name)
+                    val dataUrl = MediaUtils.encodeFileToDataUrl(file, mime)
+                    if (dataUrl == null) "TOO_LARGE" to name else dataUrl to name
                 }
-                if (copied == null) {
+                if (prepared == null) {
                     Toast.makeText(context, "Dosya yüklenemedi.", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                if (prepared.first == "TOO_LARGE") {
+                    Toast.makeText(
+                        context,
+                        "Dosya çok büyük. Lütfen 200 KB altındaki dosyaları gönderin.",
+                        Toast.LENGTH_LONG
+                    ).show()
                     return@launch
                 }
                 val targetRoom = currentRoomState ?: return@launch
@@ -495,8 +517,8 @@ fun ChatDetailScreen(
                     sender = sender,
                     type = MessageType.FILE,
                     caption = "",
-                    mediaUrl = copied.first,
-                    mediaName = copied.second
+                    mediaUrl = prepared.first,
+                    mediaName = prepared.second
                 )
             }
         }
@@ -928,22 +950,56 @@ fun ChatDetailScreen(
                         }
                     },
                     actions = {
-                        if (!isSelfChat && otherProfile != null && onStartVoiceCall != null) {
+                        if (!isSelfChat && otherProfile != null) {
+                            if (onStartVoiceCall != null) {
+                                TonalActionIconButton(
+                                    icon = Icons.Rounded.Call,
+                                    contentDescription = "Sesli Arama",
+                                    tint = PrimaryBlue,
+                                    containerColor = PrimaryBlue.copy(alpha = 0.12f),
+                                    onClick = { onStartVoiceCall(otherProfile) },
+                                    modifier = Modifier.testTag("chat_voice_call_button")
+                                )
+                            }
+                            if (onStartVideoCall != null) {
+                                TonalActionIconButton(
+                                    icon = Icons.Rounded.Videocam,
+                                    contentDescription = "Görüntülü Arama",
+                                    tint = PurpleAccent,
+                                    containerColor = PurpleAccent.copy(alpha = 0.12f),
+                                    onClick = { onStartVideoCall(otherProfile) },
+                                    modifier = Modifier.testTag("chat_video_call_button")
+                                )
+                            }
+                        } else if (isGroupChat && !isLeftGroupMember && onStartGroupCall != null) {
+                            val canStartGroupCall = !room.onlyAdminsCanCall || isGroupAdmin
                             TonalActionIconButton(
                                 icon = Icons.Rounded.Call,
-                                contentDescription = "Sesli Arama",
-                                tint = PrimaryBlue,
-                                containerColor = PrimaryBlue.copy(alpha = 0.12f),
-                                onClick = { onStartVoiceCall(otherProfile) },
-                                modifier = Modifier.testTag("chat_voice_call_button")
+                                contentDescription = "Grup Sesli Arama",
+                                tint = if (canStartGroupCall) PrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                containerColor = if (canStartGroupCall) PrimaryBlue.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                onClick = {
+                                    if (canStartGroupCall) {
+                                        onStartGroupCall(room, CallMediaType.AUDIO)
+                                    } else {
+                                        Toast.makeText(context, "Bu grupta yalnızca yöneticiler arama başlatabilir.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.testTag("group_voice_call_button")
                             )
                             TonalActionIconButton(
                                 icon = Icons.Rounded.Videocam,
-                                contentDescription = "Görüntülü Arama",
-                                tint = PurpleAccent,
-                                containerColor = PurpleAccent.copy(alpha = 0.12f),
-                                onClick = { showVideoCallComingSoon = true },
-                                modifier = Modifier.testTag("chat_video_call_button")
+                                contentDescription = "Grup Görüntülü Arama",
+                                tint = if (canStartGroupCall) PurpleAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                containerColor = if (canStartGroupCall) PurpleAccent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                onClick = {
+                                    if (canStartGroupCall) {
+                                        onStartGroupCall(room, CallMediaType.VIDEO)
+                                    } else {
+                                        Toast.makeText(context, "Bu grupta yalnızca yöneticiler arama başlatabilir.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.testTag("group_video_call_button")
                             )
                         }
                         TonalActionIconButton(
@@ -1197,6 +1253,62 @@ fun ChatDetailScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            if (isGroupChat && activeGroupCall != null && onJoinGroupCall != null && !isLeftGroupMember) {
+                val isGroupVideo = activeGroupCall.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
+                Surface(
+                    color = if (isGroupVideo) Color(0xFF4F46E5) else Color(0xFF059669),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("group_active_call_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isGroupVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isGroupVideo) "Devam eden görüntülü grup araması" else "Devam eden sesli grup araması",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${activeGroupCall.joinedUids.size} katılımcı şu an görüşmede",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.88f)
+                            )
+                        }
+                        Surface(
+                            onClick = { onJoinGroupCall(activeGroupCall) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White,
+                            modifier = Modifier.testTag("group_active_call_join_button")
+                        ) {
+                            Text(
+                                text = "Katıl",
+                                color = if (isGroupVideo) Color(0xFF4F46E5) else Color(0xFF059669),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
                         }
                     }
                 }
@@ -1528,9 +1640,47 @@ fun ChatDetailScreen(
                                                         onOpenInviteLink = { link ->
                                                             onOpenGroupInviteLink(link)
                                                         },
-                                                        onCallBack = if (!isSelfChat && otherProfile != null && onStartVoiceCall != null) {
-                                                            { onStartVoiceCall(otherProfile) }
+                                                        onCallBack = if (!isSelfChat && otherProfile != null && (onStartVoiceCall != null || onStartVideoCall != null)) {
+                                                            {
+                                                                val isVideoMsg = msg.mediaUrl.equals(CallMediaType.VIDEO.name, ignoreCase = true)
+                                                                if (isVideoMsg && onStartVideoCall != null) {
+                                                                    onStartVideoCall(otherProfile)
+                                                                } else {
+                                                                    onStartVoiceCall?.invoke(otherProfile)
+                                                                }
+                                                            }
+                                                        } else if (isGroupChat && onStartGroupCall != null) {
+                                                            {
+                                                                val isVideoMsg = msg.mediaUrl.equals(CallMediaType.VIDEO.name, ignoreCase = true)
+                                                                if (!room.onlyAdminsCanCall || isGroupAdmin) {
+                                                                    onStartGroupCall(room, if (isVideoMsg) CallMediaType.VIDEO else CallMediaType.AUDIO)
+                                                                } else {
+                                                                    Toast.makeText(context, "Bu grupta yalnızca yöneticiler arama başlatabilir.", Toast.LENGTH_SHORT).show()
+                                                                }
+                                                            }
                                                         } else null,
+                                                        onOpenFile = {
+                                                            val url = msg.mediaUrl
+                                                            val name = msg.mediaName.ifBlank { "dosya" }
+                                                            if (url.isBlank()) {
+                                                                Toast.makeText(context, "Dosya adresi bulunamadı.", Toast.LENGTH_SHORT).show()
+                                                            } else {
+                                                                scope.launch {
+                                                                    isDownloadingMedia = true
+                                                                    val result = withContext(Dispatchers.IO) {
+                                                                        MediaUtils.downloadAndOpenChatFile(context, url, name)
+                                                                    }
+                                                                    isDownloadingMedia = false
+                                                                    result.onFailure { err ->
+                                                                        Toast.makeText(
+                                                                            context,
+                                                                            err.message?.takeIf { it.isNotBlank() } ?: "Dosya açılamadı.",
+                                                                            Toast.LENGTH_LONG
+                                                                        ).show()
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
                                                         onTap = {
                                                             if (isSelectionMode) {
                                                                 selectedMessageIds = if (isSelected) {
@@ -2118,12 +2268,27 @@ fun ChatDetailScreen(
                 selectedMessageForMenu = null
             },
             onOpenFile = {
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(msg.mediaUrl)))
-                } catch (_: Exception) {
-                    Toast.makeText(context, "Dosya açılamadı.", Toast.LENGTH_SHORT).show()
-                }
+                val url = msg.mediaUrl
+                val name = msg.mediaName.ifBlank { "dosya" }
                 selectedMessageForMenu = null
+                if (url.isBlank()) {
+                    Toast.makeText(context, "Dosya adresi bulunamadı.", Toast.LENGTH_SHORT).show()
+                } else {
+                    scope.launch {
+                        isDownloadingMedia = true
+                        val result = withContext(Dispatchers.IO) {
+                            MediaUtils.downloadAndOpenChatFile(context, url, name)
+                        }
+                        isDownloadingMedia = false
+                        result.onFailure { err ->
+                            Toast.makeText(
+                                context,
+                                err.message?.takeIf { it.isNotBlank() } ?: "Dosya açılamadı.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
             },
             onCopy = {
                 copyTextToClipboard(context, copyableText)
@@ -2470,6 +2635,66 @@ fun ChatDetailScreen(
                                     strings.onlyAdminsCanMessageNotice
                                 } else {
                                     strings.everyoneCanMessage
+                                },
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isGroupAdmin) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    text = "Herkes grup araması başlatabilir",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Kapatılırsa yalnızca yöneticiler sesli ve görüntülü arama başlatabilir",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = !room.onlyAdminsCanCall,
+                                onCheckedChange = { everyoneCanCall ->
+                                    chatViewModel.setOnlyAdminsCanCall(room, !everyoneCanCall)
+                                },
+                                modifier = Modifier.testTag("group_only_admins_call_switch")
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = null,
+                                tint = if (room.onlyAdminsCanCall) ErrorRed else Turquoise,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = if (room.onlyAdminsCanCall) {
+                                    "Bu grupta yalnızca yöneticiler arama başlatabilir"
+                                } else {
+                                    "Herkes grup araması başlatabilir"
                                 },
                                 style = MaterialTheme.typography.bodyMedium
                             )
@@ -2964,30 +3189,6 @@ fun ChatDetailScreen(
         )
     }
 
-    if (showVideoCallComingSoon) {
-        AlertDialog(
-            onDismissRequest = { showVideoCallComingSoon = false },
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.Videocam,
-                    contentDescription = null,
-                    tint = PurpleAccent
-                )
-            },
-            title = { Text("Görüntülü Arama") },
-            text = { Text("Çok yakında yayın") },
-            confirmButton = {
-                Button(
-                    onClick = { showVideoCallComingSoon = false },
-                    modifier = Modifier.testTag("video_call_coming_soon_ok_button")
-                ) {
-                    Text("Tamam")
-                }
-            },
-            modifier = Modifier.testTag("video_call_coming_soon_dialog")
-        )
-    }
-
     previewImageState?.let { (imageUrl, imageName, sourceMessage) ->
         var zoomScale by remember(imageUrl) { mutableFloatStateOf(1f) }
         var panOffset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
@@ -3349,6 +3550,7 @@ private fun MessageBubble(
     onOpenSharedPostAuthor: (String) -> Unit = {},
     onOpenInviteLink: (String) -> Unit = {},
     onCallBack: (() -> Unit)? = null,
+    onOpenFile: () -> Unit = {},
     onTap: () -> Unit,
     onLongPress: () -> Unit
 ) {
@@ -3663,7 +3865,10 @@ private fun MessageBubble(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
                                             .combinedClickable(
-                                                onClick = onTap,
+                                                onClick = {
+                                                    if (message.mediaUrl.isNotBlank()) onOpenFile()
+                                                    else onTap()
+                                                },
                                                 onLongClick = onLongPress
                                             )
                                     ) {
@@ -3673,12 +3878,26 @@ private fun MessageBubble(
                                         ) {
                                             Icon(Icons.Rounded.Description, contentDescription = null, tint = contentColor)
                                             Spacer(modifier = Modifier.width(10.dp))
-                                            Text(
-                                                text = message.mediaName.ifBlank { "Dosya" },
-                                                style = messageTextStyle,
-                                                color = contentColor,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = message.mediaName.ifBlank { "Dosya" },
+                                                    style = messageTextStyle,
+                                                    color = contentColor,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "İndir / Aç",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = contentColor.copy(alpha = 0.75f),
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            Icon(
+                                                Icons.Rounded.Download,
+                                                contentDescription = "İndir",
+                                                tint = contentColor,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }
@@ -4605,7 +4824,12 @@ private fun CallLogMessageCard(
         status == CallStatus.CANCELLED
     val isActiveOrRinging = status == CallStatus.RINGING || status == CallStatus.ACCEPTED
 
+    val isVideo = message.mediaUrl.equals(CallMediaType.VIDEO.name, ignoreCase = true)
+    val kindLabel = if (isVideo) "Görüntülü arama" else "Sesli arama"
+    val kindLower = if (isVideo) "görüntülü arama" else "sesli arama"
+
     val callIcon = when {
+        isVideo -> Icons.Rounded.Videocam
         isMissedOrDeclined && !isMine -> Icons.AutoMirrored.Rounded.CallMissed
         isMine -> Icons.AutoMirrored.Rounded.CallMade
         else -> Icons.AutoMirrored.Rounded.CallReceived
@@ -4615,32 +4839,34 @@ private fun CallLogMessageCard(
         isMine -> Color.White
         isMissedOrDeclined -> ErrorRed
         isActiveOrRinging -> Color(0xFF059669)
+        isVideo -> PurpleAccent
         else -> PrimaryBlue
     }
     val badgeBg = when {
         isMine -> Color.White.copy(alpha = 0.2f)
         isMissedOrDeclined -> ErrorRed.copy(alpha = 0.14f)
         isActiveOrRinging -> Color(0xFF059669).copy(alpha = 0.14f)
+        isVideo -> PurpleAccent.copy(alpha = 0.14f)
         else -> PrimaryBlue.copy(alpha = 0.12f)
     }
 
     val titleText = when (status) {
-        CallStatus.RINGING -> if (isMine) "Sesli arama yapılıyor..." else "Gelen sesli arama"
-        CallStatus.ACCEPTED -> "Sesli arama devam ediyor"
-        CallStatus.MISSED -> if (isMine) "Cevapsız arama" else "Cevapsız sesli arama"
-        CallStatus.REJECTED -> if (isMine) "Arama reddedildi" else "Reddedilen sesli arama"
+        CallStatus.RINGING -> if (isMine) "$kindLabel yapılıyor..." else "Gelen $kindLower"
+        CallStatus.ACCEPTED -> "$kindLabel devam ediyor"
+        CallStatus.MISSED -> if (isMine) "Cevapsız $kindLower" else "Cevapsız $kindLower"
+        CallStatus.REJECTED -> if (isMine) "$kindLabel reddedildi" else "Reddedilen $kindLower"
         CallStatus.BUSY -> "Kullanıcı meşgul"
-        CallStatus.CANCELLED -> if (isMine) "İptal edilen arama" else "Cevapsız sesli arama"
-        CallStatus.ENDED -> "Sesli arama"
-        null -> message.text.ifBlank { "Sesli arama" }
+        CallStatus.CANCELLED -> if (isMine) "İptal edilen $kindLower" else "Cevapsız $kindLower"
+        CallStatus.ENDED -> message.text.ifBlank { kindLabel }
+        null -> message.text.ifBlank { kindLabel }
     }
 
     val subtitleText = when {
         message.mediaDurationSec > 0L -> formatCallDuration(message.mediaDurationSec)
-        status == CallStatus.RINGING -> if (isMine) "Giden arama" else "Yanıtlamak için aç"
+        status == CallStatus.RINGING -> if (isMine) "Giden arama" else "Katılmak için dokun"
         isMissedOrDeclined -> "Geri aramak için dokun"
-        isMine -> "Giden sesli arama"
-        else -> "Gelen sesli arama"
+        isMine -> "Giden $kindLower"
+        else -> "Gelen $kindLower"
     }
 
     Surface(
@@ -4700,9 +4926,9 @@ private fun CallLogMessageCard(
                     modifier = Modifier.testTag("call_log_callback_${message.id}")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Call,
+                        imageVector = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
                         contentDescription = "Geri ara",
-                        tint = if (isMine) Color.White else Color(0xFF059669),
+                        tint = if (isMine) Color.White else if (isVideo) PurpleAccent else Color(0xFF059669),
                         modifier = Modifier.size(22.dp)
                     )
                 }

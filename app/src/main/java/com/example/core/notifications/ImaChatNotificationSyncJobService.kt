@@ -8,8 +8,11 @@ import android.content.ComponentName
 import android.content.Context
 import com.example.core.firebase.FirestoreProvider
 import com.example.core.model.BlockedUser
+import com.example.core.model.CallMediaType
 import com.example.core.model.CallStatus
 import com.example.core.model.ChatRoom
+import com.example.core.model.GroupCallStatus
+import com.example.core.model.GroupVoiceCall
 import com.example.core.model.NotificationItem
 import com.example.core.model.NotificationType
 import com.example.core.model.PublicProfile
@@ -143,6 +146,16 @@ class ImaChatNotificationSyncJobService : JobService() {
             }.getOrDefault(emptyList())
         }
 
+        val groupCallsDeferred = async {
+            runCatching {
+                db.collection("group_calls")
+                    .whereArrayContains("participantUids", uid)
+                    .get()
+                    .await()
+                    .toObjects(GroupVoiceCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.getOrDefault(emptyList())
+        }
+
         val settings = settingsDeferred.await()
         val blockedUids = blockedDeferred.await()
         val profiles = profilesDeferred.await()
@@ -150,6 +163,7 @@ class ImaChatNotificationSyncJobService : JobService() {
         val notifications = userNotificationsDeferred.await()
         val broadcasts = broadcastsDeferred.await()
         val calls = callsDeferred.await()
+        val groupCalls = groupCallsDeferred.await()
         val nowMs = System.currentTimeMillis()
 
         if (settings.callNotifications) {
@@ -159,6 +173,7 @@ class ImaChatNotificationSyncJobService : JobService() {
                 val createdMs = call.createdAt?.toDate()?.time ?: nowMs
                 if ((nowMs - createdMs) in -10_000L..65_000L) {
                     val sorted = listOf(call.callerUid, call.calleeUid).sorted()
+                    val isVideo = call.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
                     ImaChatNotificationHelper.showIncomingCallNotification(
                         context = context,
                         callId = call.id,
@@ -167,7 +182,31 @@ class ImaChatNotificationSyncJobService : JobService() {
                         soundEnabled = settings.soundEnabled,
                         vibrateEnabled = settings.callVibrate && settings.vibrateEnabled,
                         chatId = "dm_${sorted[0]}_${sorted[1]}",
-                        deduplicate = true
+                        deduplicate = true,
+                        isVideo = isVideo,
+                        isGroup = false
+                    )
+                }
+            }
+            groupCalls.forEach { gcall ->
+                if (gcall.id.isBlank() || gcall.starterUid == uid) return@forEach
+                if (gcall.status == GroupCallStatus.ENDED.name) return@forEach
+                if (uid in gcall.joinedUids || uid in gcall.declinedUids) return@forEach
+                if (gcall.starterUid in blockedUids) return@forEach
+                val updatedMs = gcall.updatedAt?.toDate()?.time ?: gcall.createdAt?.toDate()?.time ?: nowMs
+                if ((nowMs - updatedMs) in -10_000L..120_000L) {
+                    val isVideo = gcall.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
+                    ImaChatNotificationHelper.showIncomingCallNotification(
+                        context = context,
+                        callId = "grp_${gcall.id}",
+                        callerName = gcall.groupName.ifBlank { gcall.starterDisplayName },
+                        callerUsername = gcall.starterUsername,
+                        soundEnabled = settings.soundEnabled,
+                        vibrateEnabled = settings.callVibrate && settings.vibrateEnabled,
+                        chatId = gcall.chatId.takeUnless { it.startsWith("adhoc_") },
+                        deduplicate = true,
+                        isVideo = isVideo,
+                        isGroup = true
                     )
                 }
             }

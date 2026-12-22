@@ -64,9 +64,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.StatusQuestionResponse
 import com.example.core.util.DateFormatUtils
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.PrimaryBlue
@@ -276,9 +276,9 @@ internal fun StatusQuestionBoxEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -401,9 +401,9 @@ internal fun StatusQuestionSubmitSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -522,9 +522,9 @@ internal fun StatusQuestionResponsesSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

@@ -52,9 +52,9 @@ import com.example.core.model.ChatRoom
 import com.example.core.model.ChatType
 import com.example.core.model.PublicProfile
 import com.example.core.model.StatusStory
-import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
 
@@ -251,9 +251,9 @@ fun StatusShareToChatSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         contentWindowInsets = { WindowInsets(0) },
-        properties = imeAwareModalSheetProperties()
+        properties = nonDismissingModalSheetProperties()
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

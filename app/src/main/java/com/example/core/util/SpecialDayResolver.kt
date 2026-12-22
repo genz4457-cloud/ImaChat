@@ -10,7 +10,8 @@ enum class SpecialDayKind {
     MEMORIAL,
     RELIGIOUS,
     SPECIAL,
-    NEW_YEAR
+    NEW_YEAR,
+    ANNIVERSARY
 }
 
 data class SpecialDayGreeting(
@@ -103,6 +104,8 @@ object SpecialDayResolver {
                 SpecialDayGreeting("🎄 Mutlu Yıllar!", SpecialDayKind.NEW_YEAR)
             monthDay == "03-08" ->
                 SpecialDayGreeting("💐 8 Mart Dünya Kadınlar Günü Kutlu Olsun", SpecialDayKind.SPECIAL)
+            monthDay == "03-09" ->
+                SpecialDayGreeting("🎉 9 Mart İmaChat Kuruluş Yıl Dönümü Kutlu Olsun!", SpecialDayKind.ANNIVERSARY)
             monthDay == "03-18" ->
                 SpecialDayGreeting("🇹🇷 18 Mart Çanakkale Zaferi ve Şehitleri Anma Günü", SpecialDayKind.MEMORIAL)
             monthDay == "04-23" ->

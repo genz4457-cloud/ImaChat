@@ -81,8 +81,8 @@ import coil.compose.AsyncImage
 import com.example.core.util.GifStudioUtils
 import com.example.core.util.GifTextEffect
 import com.example.ui.components.GradientIconBadge
-import com.example.ui.components.ImeDismissOnBackEffect
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.ModalSheetImeBackHandler
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
@@ -312,10 +312,10 @@ fun StatusGifPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        properties = imeAwareModalSheetProperties(),
+        properties = nonDismissingModalSheetProperties(),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        ImeDismissOnBackEffect()
+        ModalSheetImeBackHandler(onDismiss = onDismiss)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

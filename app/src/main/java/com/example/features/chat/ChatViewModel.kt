@@ -906,6 +906,20 @@ class ChatViewModel(
         }
     }
 
+    fun setOnlyAdminsCanCall(chatRoom: ChatRoom, onlyAdmins: Boolean) {
+        viewModelScope.launch {
+            chatRepository.setOnlyAdminsCanCall(chatRoom, onlyAdmins)
+                .onSuccess {
+                    _actionFeedback.value = if (onlyAdmins) {
+                        "Yalnızca yöneticiler grup araması başlatabilir."
+                    } else {
+                        "Herkes grup araması başlatabilir."
+                    }
+                }
+                .onFailure { _actionFeedback.value = it.message ?: "Grup arama ayarı güncellenemedi." }
+        }
+    }
+
     fun transferGroupAdmin(chatRoom: ChatRoom, newAdminUid: String, newAdminName: String) {
         viewModelScope.launch {
             chatRepository.transferGroupAdmin(chatRoom, newAdminUid)

@@ -358,7 +358,7 @@ fun HiddenYouTubeAudioEngine(
             }
 
             val mainHandler = remember { Handler(Looper.getMainLooper()) }
-            val bridge = remember(cleanId) {
+            val bridge: ImaAudioJsBridge = remember(cleanId) {
                 ImaAudioJsBridge(
                     mainHandler = mainHandler,
                     isDisposed = { webDisposed },
@@ -407,7 +407,7 @@ fun HiddenYouTubeAudioEngine(
                                 }
                                 webChromeClient = WebChromeClient()
                                 webViewClient = WebViewClient()
-                                addJavascriptInterface(bridge, "ImaAudioBridge")
+                                attachImaAudioBridge(this, bridge)
                                 val html = buildYouTubeAudioIFrameHtml(
                                     videoId = cleanId,
                                     startSec = startSec.coerceAtLeast(0),
@@ -628,5 +628,9 @@ private class ImaAudioJsBridge(
             }
         }
     }
+}
+
+private fun attachImaAudioBridge(webView: WebView, bridge: ImaAudioJsBridge) {
+    webView.addJavascriptInterface(bridge, "ImaAudioBridge")
 }
 

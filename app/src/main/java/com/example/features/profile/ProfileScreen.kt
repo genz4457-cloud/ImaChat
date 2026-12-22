@@ -1,6 +1,11 @@
 package com.example.features.profile
 
 import android.widget.Toast
+import androidx.compose.foundation.text.ClickableText
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextDecoration
+import com.example.features.chat.ChatLinkUtils
+import com.example.ui.theme.PrimaryBlue
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -137,7 +142,6 @@ import com.example.ui.components.isOfficialVerifiedUsername
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.components.verticalScrollbar
 import com.example.ui.theme.ErrorRed
-import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
 
@@ -551,17 +555,27 @@ fun ProfileScreen(
                         }
                         if (account.bio.isNotBlank()) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text(account.bio, style = MaterialTheme.typography.bodyLarge)
+                            val bioContext = LocalContext.current
+                            val linkedBio = ChatLinkUtils.buildLinkedMessageText(
+                                text = account.bio,
+                                linkColor = PrimaryBlue,
+                                clickable = true,
+                                onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bioContext, url) }
+                            )
+                            Text(text = linkedBio, style = MaterialTheme.typography.bodyLarge)
                         }
 
                         if (account.website.isNotBlank()) {
                             Spacer(modifier = Modifier.height(10.dp))
+                            val websiteContext = LocalContext.current
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 AssistChip(
-                                    onClick = {},
+                                    onClick = {
+                                        ChatLinkUtils.openUrlInBrowser(websiteContext, account.website)
+                                    },
                                     label = { Text(account.website) },
                                     leadingIcon = { Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp)) }
                                 )
@@ -1806,7 +1820,14 @@ fun OtherUserProfileScreen(
                 Text("@${target.username}", style = MaterialTheme.typography.bodyMedium, color = PrimaryBlue)
                 if (target.bio.isNotBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(target.bio, style = MaterialTheme.typography.bodyLarge)
+                    val bioContext = LocalContext.current
+                    val linkedBio = ChatLinkUtils.buildLinkedMessageText(
+                        text = target.bio,
+                        linkColor = PrimaryBlue,
+                        clickable = true,
+                        onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(bioContext, url) }
+                    )
+                    Text(text = linkedBio, style = MaterialTheme.typography.bodyLarge)
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Card(

@@ -1,11 +1,13 @@
 package com.example.features.calls
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.firebase.unwrapFirestoreMessage
 import com.example.core.model.AudioRouteOption
+import com.example.core.model.CallMediaType
 import com.example.core.model.CallStatus
 import com.example.core.model.PublicProfile
 import com.example.core.model.UserSettings
@@ -48,6 +50,9 @@ data class ActiveCallState(
     val peerPhotoUrl: String = "",
     val durationSec: Long = 0L,
     val isMuted: Boolean = false,
+    val isVideo: Boolean = false,
+    val isCameraOn: Boolean = true,
+    val hasRemoteVideo: Boolean = false,
     val currentRoute: AudioRouteOption = AudioRouteOption.EARPIECE,
     val availableRoutes: List<AudioRouteOption> = listOf(AudioRouteOption.EARPIECE, AudioRouteOption.SPEAKER),
     val isMinimized: Boolean = false,
@@ -60,6 +65,7 @@ class CallsViewModel(
     val currentUserId: String
 ) : ViewModel() {
 
+    @SuppressLint("StaticFieldLeak")
     private val context = appContext.applicationContext
 
     val callHistory: StateFlow<List<VoiceCall>> = repository.observeCallHistory(currentUserId)
@@ -121,6 +127,13 @@ class CallsViewModel(
     )
 
     init {
+        webRtcEngine.setRemoteVideoTrackListener { track ->
+            _activeCall.update { it.copy(hasRemoteVideo = track != null) }
+        }
+        webRtcEngine.setCameraStartFailedListener { msg ->
+            _activeCall.update { it.copy(isCameraOn = false) }
+            _feedback.value = msg
+        }
         viewModelScope.launch {
             callHistory.collect { history ->
                 inspectIncomingCalls(history)
@@ -219,17 +232,20 @@ class CallsViewModel(
         offerHandledForCallId = null
         processedCandidateIds.clear()
 
+        val isVideo = incoming.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
         _activeCall.value = ActiveCallState(
             call = incoming,
             phase = CallPhase.INCOMING_RINGING,
             isOutgoing = false,
-            statusText = "Gelen sesli arama...",
+            statusText = if (isVideo) "Gelen görüntülü arama..." else "Gelen sesli arama...",
             peerUid = incoming.callerUid,
             peerUsername = incoming.callerUsername,
             peerDisplayName = incoming.callerDisplayName.ifBlank { incoming.callerUsername },
             peerPhotoUrl = incoming.callerPhotoUrl,
+            isVideo = isVideo,
+            isCameraOn = isVideo,
             availableRoutes = webRtcEngine.queryAvailableAudioRoutes(),
-            currentRoute = if (currentSettings.callSpeakerDefault) AudioRouteOption.SPEAKER else AudioRouteOption.EARPIECE,
+            currentRoute = if (isVideo || currentSettings.callSpeakerDefault) AudioRouteOption.SPEAKER else AudioRouteOption.EARPIECE,
             isMinimized = false
         )
 
@@ -246,13 +262,22 @@ class CallsViewModel(
             soundEnabled = currentSettings.soundEnabled,
             vibrateEnabled = currentSettings.callVibrate && currentSettings.vibrateEnabled,
             chatId = "dm_${sortedPair[0]}_${sortedPair[1]}",
-            deduplicate = true
+            deduplicate = true,
+            isVideo = isVideo
         )
         observeActiveCall(incoming.id)
         startRingTimeout(incoming.id, isCaller = false)
     }
 
     fun startVoiceCall(me: PublicProfile, target: PublicProfile) {
+        startCall(me, target, CallMediaType.AUDIO)
+    }
+
+    fun startVideoCall(me: PublicProfile, target: PublicProfile) {
+        startCall(me, target, CallMediaType.VIDEO)
+    }
+
+    private fun startCall(me: PublicProfile, target: PublicProfile, mediaType: CallMediaType) {
         val reason = callBlockedReason(target)
         if (reason != null) {
             _feedback.value = reason
@@ -268,23 +293,29 @@ class CallsViewModel(
         offerHandledForCallId = null
         processedCandidateIds.clear()
 
+        val isVideo = mediaType == CallMediaType.VIDEO
+        // Video calls default to speaker so the user can hear while looking at the screen
+        val defaultSpeaker = isVideo || currentSettings.callSpeakerDefault
+
         _activeCall.value = ActiveCallState(
             call = null,
             phase = CallPhase.OUTGOING_RINGING,
             isOutgoing = true,
-            statusText = "Aranıyor...",
+            statusText = if (isVideo) "Görüntülü arama..." else "Aranıyor...",
             peerUid = target.uid,
             peerUsername = target.username,
             peerDisplayName = target.displayName.ifBlank { target.username },
             peerPhotoUrl = target.photoUrl,
             isMuted = false,
+            isVideo = isVideo,
+            isCameraOn = isVideo,
             availableRoutes = webRtcEngine.queryAvailableAudioRoutes(),
-            currentRoute = if (currentSettings.callSpeakerDefault) AudioRouteOption.SPEAKER else AudioRouteOption.EARPIECE,
+            currentRoute = if (defaultSpeaker) AudioRouteOption.SPEAKER else AudioRouteOption.EARPIECE,
             isMinimized = false
         )
 
         viewModelScope.launch {
-            val created = repository.createCall(caller = me, callee = target)
+            val created = repository.createCall(caller = me, callee = target, mediaType = mediaType)
             created.onSuccess { callId ->
                 val placeholder = VoiceCall(
                     id = callId,
@@ -297,12 +328,16 @@ class CallsViewModel(
                     calleeUsername = target.username,
                     calleeDisplayName = target.displayName,
                     calleePhotoUrl = target.photoUrl,
+                    mediaType = mediaType.name,
                     status = CallStatus.RINGING.name
                 )
-                _activeCall.update { it.copy(call = placeholder, statusText = "Çalıyor...") }
+                _activeCall.update { it.copy(call = placeholder, statusText = if (isVideo) "Görüntülü çalıyor..." else "Çalıyor...") }
                 try {
-                    webRtcEngine.prepareAudioSession(defaultSpeaker = currentSettings.callSpeakerDefault)
-                    webRtcEngine.initializePeerConnection(enableNoiseSuppression = currentSettings.callNoiseSuppression)
+                    webRtcEngine.prepareAudioSession(defaultSpeaker = defaultSpeaker)
+                    webRtcEngine.initializePeerConnection(
+                        enableNoiseSuppression = currentSettings.callNoiseSuppression,
+                        enableVideo = isVideo
+                    )
                     webRtcEngine.startOutgoingRingbackTone(playSound = currentSettings.soundEnabled)
                     webRtcEngine.createOffer(
                         onOfferCreated = { offerSdp ->
@@ -317,7 +352,7 @@ class CallsViewModel(
                     )
                     observeActiveCall(callId)
                     startRingTimeout(callId, isCaller = true)
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     Log.e("CallsViewModel", "Start call failed: ${e.message}", e)
                     repository.updateCallStatus(
                         callId = callId,
@@ -325,7 +360,7 @@ class CallsViewModel(
                         callerUid = me.uid,
                         calleeUid = target.uid
                     )
-                    finishUi("Ses motoru başlatılamadı")
+                    finishUi(if (isVideo) "Görüntülü arama başlatılamadı" else "Ses motoru başlatılamadı")
                 }
             }.onFailure { err ->
                 finishUi(unwrapFirestoreMessage(err, "Arama başlatılamadı."))
@@ -341,17 +376,29 @@ class CallsViewModel(
         webRtcEngine.stopRingFeedback()
         ImaChatNotificationHelper.cancelCallNotification(context, call.id)
         ringTimeoutJob?.cancel()
-        _activeCall.update { it.copy(phase = CallPhase.CONNECTING, statusText = "Bağlanıyor...") }
+        val isVideo = call.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
+        val defaultSpeaker = isVideo || currentSettings.callSpeakerDefault
+        _activeCall.update {
+            it.copy(
+                phase = CallPhase.CONNECTING,
+                statusText = "Bağlanıyor...",
+                isVideo = isVideo,
+                isCameraOn = isVideo
+            )
+        }
 
         try {
-            webRtcEngine.prepareAudioSession(defaultSpeaker = currentSettings.callSpeakerDefault)
-            webRtcEngine.initializePeerConnection(enableNoiseSuppression = currentSettings.callNoiseSuppression)
+            webRtcEngine.prepareAudioSession(defaultSpeaker = defaultSpeaker)
+            webRtcEngine.initializePeerConnection(
+                enableNoiseSuppression = currentSettings.callNoiseSuppression,
+                enableVideo = isVideo
+            )
             if (call.offerSdp.isNotBlank()) {
                 respondToOffer(call.id, call.offerSdp)
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e("CallsViewModel", "Accept call failed: ${e.message}", e)
-            endCurrentCall(CallStatus.ENDED, "Ses bağlantısı kurulamadı")
+            endCurrentCall(CallStatus.ENDED, "Bağlantı kurulamadı")
         }
     }
 
@@ -437,10 +484,69 @@ class CallsViewModel(
         finishUi(label)
     }
 
+    /**
+     * Releases the 1-to-1 WebRTC session cleanly so the user can seamlessly continue
+     * inside a multi-party group call (audio or video) without camera/mic contention.
+     */
+    fun releaseForGroupUpgrade(): ActiveCallState {
+        val snapshot = _activeCall.value
+        val call = snapshot.call
+        val elapsed = snapshot.durationSec
+        webRtcEngine.release()
+        cancelCallJobs()
+        autoCloseJob?.cancel()
+        if (call != null) {
+            ImaChatNotificationHelper.cancelCallNotification(context, call.id)
+            viewModelScope.launch {
+                repository.updateCallStatus(
+                    callId = call.id,
+                    status = CallStatus.ENDED,
+                    durationSec = elapsed,
+                    callerUid = call.callerUid,
+                    calleeUid = call.calleeUid
+                )
+            }
+        }
+        _activeCall.value = ActiveCallState()
+        return snapshot
+    }
+
     fun toggleMute() {
         val next = !_activeCall.value.isMuted
         webRtcEngine.setMuted(next)
         _activeCall.update { it.copy(isMuted = next) }
+    }
+
+    fun toggleCamera() {
+        if (!_activeCall.value.isVideo) return
+        val next = !_activeCall.value.isCameraOn
+        webRtcEngine.setCameraEnabled(next)
+        _activeCall.update { it.copy(isCameraOn = next) }
+    }
+
+    fun switchCamera() {
+        if (!_activeCall.value.isVideo) return
+        webRtcEngine.switchCamera()
+    }
+
+    fun attachLocalVideoRenderer(renderer: org.webrtc.SurfaceViewRenderer) {
+        webRtcEngine.attachLocalRenderer(renderer)
+    }
+
+    fun attachRemoteVideoRenderer(renderer: org.webrtc.SurfaceViewRenderer) {
+        webRtcEngine.attachRemoteRenderer(renderer)
+    }
+
+    fun detachLocalVideoRenderer(renderer: org.webrtc.SurfaceViewRenderer) {
+        webRtcEngine.detachLocalRenderer(renderer)
+    }
+
+    fun detachRemoteVideoRenderer(renderer: org.webrtc.SurfaceViewRenderer) {
+        webRtcEngine.detachRemoteRenderer(renderer)
+    }
+
+    fun detachVideoRenderers() {
+        webRtcEngine.detachRenderers()
     }
 
     fun toggleSpeakerQuick() {
@@ -627,6 +733,7 @@ class CallsViewModel(
                 phase = CallPhase.ENDED,
                 statusText = message,
                 endReason = message,
+                hasRemoteVideo = false,
                 isMinimized = false
             )
         }
@@ -653,7 +760,7 @@ class CallsViewModel(
     override fun onCleared() {
         cancelCallJobs()
         autoCloseJob?.cancel()
-        webRtcEngine.release()
+        webRtcEngine.destroy()
         super.onCleared()
     }
 }

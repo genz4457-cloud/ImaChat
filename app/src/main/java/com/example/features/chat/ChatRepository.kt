@@ -1783,6 +1783,31 @@ class ChatRepository(
         }
     }
 
+    suspend fun setOnlyAdminsCanCall(
+        chatRoom: ChatRoom,
+        onlyAdminsCanCall: Boolean
+    ): Result<Unit> {
+        val path = "chats/${chatRoom.id}"
+        return try {
+            val uid = requireUid()
+            if (uid !in chatRoom.adminUids) {
+                return Result.failure(IllegalStateException("Yalnızca grup yöneticileri arama ayarını değiştirebilir."))
+            }
+            db.document(path).update(
+                mapOf(
+                    "onlyAdminsCanCall" to onlyAdminsCanCall,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun transferGroupAdmin(
         chatRoom: ChatRoom,
         newAdminUid: String

@@ -36,6 +36,7 @@ import com.example.core.util.SpecialDayKind
 import com.example.core.util.SpecialDayResolver
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.NewYearGoldDark
+import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.SnowFrostCyanLight
 import com.example.ui.theme.SnowIcePrimaryLight
@@ -136,6 +137,17 @@ fun ChatSpecialDayBanner(
             MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),
             MaterialTheme.colorScheme.onSurface
         )
+        SpecialDayKind.ANNIVERSARY -> Triple(
+            Brush.horizontalGradient(
+                listOf(
+                    PrimaryBlue.copy(alpha = 0.14f).compositeOver(baseSurface),
+                    PurpleAccent.copy(alpha = 0.13f).compositeOver(baseSurface),
+                    NewYearGoldDark.copy(alpha = 0.14f).compositeOver(baseSurface)
+                )
+            ),
+            NewYearGoldDark.copy(alpha = 0.45f),
+            MaterialTheme.colorScheme.onSurface
+        )
     }
 
     val shape = RoundedCornerShape(14.dp)
@@ -159,25 +171,27 @@ fun ChatSpecialDayBanner(
                     .background(containerBrush),
                 contentAlignment = Alignment.Center
             ) {
-                if (greeting.kind == SpecialDayKind.NEW_YEAR) {
+                if (greeting.kind == SpecialDayKind.NEW_YEAR || greeting.kind == SpecialDayKind.ANNIVERSARY) {
+                    val leftPrimary = if (greeting.kind == SpecialDayKind.ANNIVERSARY) PrimaryBlue else SnowIcePrimaryLight
+                    val rightAccent = if (greeting.kind == SpecialDayKind.ANNIVERSARY) PurpleAccent else SnowFrostCyanLight
                     Canvas(modifier = Modifier.matchParentSize()) {
                         drawCircle(
-                            color = SnowIcePrimaryLight.copy(alpha = 0.45f),
+                            color = leftPrimary.copy(alpha = 0.48f),
                             radius = 3.dp.toPx(),
                             center = Offset(16.dp.toPx(), size.height * 0.32f)
                         )
                         drawCircle(
-                            color = NewYearGoldDark.copy(alpha = 0.55f),
+                            color = NewYearGoldDark.copy(alpha = 0.58f),
                             radius = 2.4.dp.toPx(),
                             center = Offset(27.dp.toPx(), size.height * 0.68f)
                         )
                         drawCircle(
-                            color = SnowFrostCyanLight.copy(alpha = 0.45f),
+                            color = rightAccent.copy(alpha = 0.48f),
                             radius = 2.8.dp.toPx(),
                             center = Offset(size.width - 16.dp.toPx(), size.height * 0.34f)
                         )
                         drawCircle(
-                            color = NewYearGoldDark.copy(alpha = 0.55f),
+                            color = NewYearGoldDark.copy(alpha = 0.58f),
                             radius = 2.2.dp.toPx(),
                             center = Offset(size.width - 28.dp.toPx(), size.height * 0.70f)
                         )

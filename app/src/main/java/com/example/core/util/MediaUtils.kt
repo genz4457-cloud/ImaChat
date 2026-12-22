@@ -1,6 +1,8 @@
 package com.example.core.util
 
 import android.content.ContentValues
+import androidx.core.content.FileProvider
+import android.content.Intent
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -685,6 +687,145 @@ object MediaUtils {
             Result.failure(e)
         }
     }
+
+    fun encodeFileToDataUrl(file: File, mimeType: String = "application/octet-stream"): String? {
+        return try {
+            if (!file.exists() || file.length() <= 0L) return null
+            if (file.length() > 220_000L) return null
+            val bytes = file.readBytes()
+            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val safeMime = mimeType.ifBlank { "application/octet-stream" }
+            "data:$safeMime;base64,$b64"
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun guessMimeFromName(name: String): String {
+        val lower = name.lowercase(Locale.ROOT)
+        return when {
+            lower.endsWith(".pdf") -> "application/pdf"
+            lower.endsWith(".txt") -> "text/plain"
+            lower.endsWith(".csv") -> "text/csv"
+            lower.endsWith(".json") -> "application/json"
+            lower.endsWith(".zip") -> "application/zip"
+            lower.endsWith(".doc") -> "application/msword"
+            lower.endsWith(".docx") -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            lower.endsWith(".xls") -> "application/vnd.ms-excel"
+            lower.endsWith(".xlsx") -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            lower.endsWith(".ppt") -> "application/vnd.ms-powerpoint"
+            lower.endsWith(".pptx") -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            lower.endsWith(".apk") -> "application/vnd.android.package-archive"
+            lower.endsWith(".mp3") -> "audio/mpeg"
+            lower.endsWith(".m4a") -> "audio/mp4"
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+            lower.endsWith(".png") -> "image/png"
+            lower.endsWith(".gif") -> "image/gif"
+            lower.endsWith(".webp") -> "image/webp"
+            lower.endsWith(".mp4") -> "video/mp4"
+            else -> "application/octet-stream"
+        }
+    }
+
+    fun downloadAndOpenChatFile(
+        context: Context,
+        mediaUrl: String,
+        suggestedName: String = "dosya"
+    ): Result<Unit> {
+        val trimmed = mediaUrl.trim()
+        if (trimmed.isBlank()) {
+            return Result.failure(IllegalArgumentException("Dosya adresi boş."))
+        }
+        return try {
+            val displayName = suggestedName.ifBlank { "dosya" }.replace(Regex("[^a-zA-Z0-9._\\-\\u00C0-\\u024F ]"), "_")
+            val cacheDir = File(context.cacheDir, "shared_files").apply { mkdirs() }
+            val hasExt = displayName.contains('.')
+            val safeName = if (hasExt) displayName else {
+                val ext = when {
+                    trimmed.startsWith("data:", ignoreCase = true) -> {
+                        val mime = parseDataUrlHeaderAndPayload(trimmed)?.first.orEmpty()
+                        when {
+                            mime.contains("pdf") -> ".pdf"
+                            mime.startsWith("text/") -> ".txt"
+                            mime.contains("zip") -> ".zip"
+                            mime.startsWith("image/") -> ".jpg"
+                            mime.startsWith("audio/") -> ".m4a"
+                            mime.startsWith("video/") -> ".mp4"
+                            else -> ".bin"
+                        }
+                    }
+                    else -> ".bin"
+                }
+                displayName + ext
+            }
+            val outFile = File(cacheDir, "${System.currentTimeMillis()}_$safeName")
+
+            when {
+                trimmed.startsWith("data:", ignoreCase = true) -> {
+                    val parsed = parseDataUrlHeaderAndPayload(trimmed)
+                        ?: return Result.failure(IllegalArgumentException("Dosya verisi geçersiz."))
+                    val bytes = Base64.decode(parsed.second, Base64.DEFAULT)
+                    if (bytes.isEmpty()) return Result.failure(IllegalStateException("Dosya içeriği boş."))
+                    outFile.writeBytes(bytes)
+                }
+                trimmed.startsWith("http://", ignoreCase = true) ||
+                    trimmed.startsWith("https://", ignoreCase = true) -> {
+                    val request = Request.Builder().url(trimmed).build()
+                    galleryHttpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            return Result.failure(IllegalStateException("Dosya indirilemedi (${response.code})."))
+                        }
+                        val body = response.body
+                            ?: return Result.failure(IllegalStateException("Dosya içeriği boş."))
+                        outFile.outputStream().use { output ->
+                            body.byteStream().use { input -> input.copyTo(output) }
+                        }
+                    }
+                    if (!outFile.exists() || outFile.length() <= 0L) {
+                        return Result.failure(IllegalStateException("Dosya indirilemedi."))
+                    }
+                }
+                trimmed.startsWith("file://", ignoreCase = true) || trimmed.startsWith("/") -> {
+                    val path = if (trimmed.startsWith("file://")) Uri.parse(trimmed).path else trimmed
+                    if (path.isNullOrBlank()) {
+                        return Result.failure(IllegalArgumentException("Dosya yolu okunamadı."))
+                    }
+                    val src = File(path)
+                    if (!src.exists() || src.length() <= 0L) {
+                        return Result.failure(IllegalStateException("Dosya bu cihazda bulunamadı."))
+                    }
+                    src.copyTo(outFile, overwrite = true)
+                }
+                else -> return Result.failure(IllegalArgumentException("Desteklenmeyen dosya adresi."))
+            }
+
+            val mime = guessMimeFromName(outFile.name)
+            val authority = context.packageName + ".fileprovider"
+            val contentUri = FileProvider.getUriForFile(context, authority, outFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                val resInfoList = context.packageManager.queryIntentActivities(intent, 0)
+                for (resolveInfo in resInfoList) {
+                    val packageName = resolveInfo.activityInfo?.packageName ?: continue
+                    context.grantUriPermission(packageName, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } catch (_: Throwable) {
+            }
+            try {
+                context.startActivity(Intent.createChooser(intent, "Dosyayı aç"))
+            } catch (_: Throwable) {
+                context.startActivity(intent)
+            }
+            Result.success(Unit)
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
+    }
+
 }
 
 class VoiceRecorderHelper(private val context: Context) {

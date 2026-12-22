@@ -116,11 +116,17 @@ import com.example.features.auth.SavedAccountEntry
 import com.example.features.auth.SplashScreen
 import com.example.ui.components.SkeletonListPlaceholder
 import com.example.ui.components.isOfficialVerifiedUsername
+import com.example.core.model.CallMediaType
 import com.example.features.calls.ActiveCallMiniBanner
+import com.example.features.calls.ActiveGroupCallMiniBanner
 import com.example.features.calls.CallPhase
 import com.example.features.calls.CallsRepository
 import com.example.features.calls.CallsScreen
 import com.example.features.calls.CallsViewModel
+import com.example.features.calls.GroupCallOverlay
+import com.example.features.calls.GroupCallPhase
+import com.example.features.calls.GroupCallsRepository
+import com.example.features.calls.GroupCallsViewModel
 import com.example.features.calls.VoiceCallOverlay
 import com.example.features.channels.ChannelDetailScreen
 import com.example.features.channels.ChannelRepository
@@ -185,15 +191,15 @@ enum class MainTab(
         unselectedIcon = Icons.Outlined.DonutLarge,
         testTag = "nav_tab_status"
     ),
-    CALLS(
-        selectedIcon = Icons.Rounded.Call,
-        unselectedIcon = Icons.Outlined.Call,
-        testTag = "nav_tab_calls"
-    ),
     CHANNELS(
         selectedIcon = Icons.Rounded.Campaign,
         unselectedIcon = Icons.Outlined.Campaign,
         testTag = "nav_tab_channels"
+    ),
+    CALLS(
+        selectedIcon = Icons.Rounded.Call,
+        unselectedIcon = Icons.Outlined.Call,
+        testTag = "nav_tab_calls"
     ),
     PROFILE(
         selectedIcon = Icons.Rounded.AccountCircle,
@@ -436,6 +442,12 @@ private fun AuthenticatedImaChatShell(
             initializer { CallsViewModel(application, CallsRepository(db, auth), uid) }
         }
     )
+    val groupCallsViewModel: GroupCallsViewModel = viewModel(
+        key = "group_calls_$uid",
+        factory = viewModelFactory {
+            initializer { GroupCallsViewModel(application, GroupCallsRepository(db, auth), uid) }
+        }
+    )
     val settingsViewModel: SettingsViewModel = viewModel(
         key = "settings_$uid",
         factory = viewModelFactory {
@@ -492,6 +504,9 @@ private fun AuthenticatedImaChatShell(
     val channelFeedback by channelViewModel.feedback.collectAsStateWithLifecycle()
     val callsFeedback by callsViewModel.feedback.collectAsStateWithLifecycle()
     val activeCallState by callsViewModel.activeCall.collectAsStateWithLifecycle()
+    val groupCallsFeedback by groupCallsViewModel.feedback.collectAsStateWithLifecycle()
+    val groupCallState by groupCallsViewModel.state.collectAsStateWithLifecycle()
+    val activeGroupCalls by groupCallsViewModel.activeGroupCalls.collectAsStateWithLifecycle()
     val settingsFeedback by settingsViewModel.feedback.collectAsStateWithLifecycle()
     val adminFeedback by adminViewModel.feedback.collectAsStateWithLifecycle()
 
@@ -543,6 +558,12 @@ private fun AuthenticatedImaChatShell(
             callsViewModel.clearFeedback()
         }
     }
+    LaunchedEffect(groupCallsFeedback) {
+        groupCallsFeedback?.let {
+            snackbarHostState.showSnackbar(it)
+            groupCallsViewModel.clearFeedback()
+        }
+    }
 
     val callUiScope = rememberCoroutineScope()
     var pendingCallAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -569,6 +590,36 @@ private fun AuthenticatedImaChatShell(
         } else {
             pendingCallAction = action
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val avPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val action = pendingCallAction
+        pendingCallAction = null
+        val micOk = result[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val camOk = result[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (micOk && camOk) {
+            action?.invoke()
+        } else {
+            callUiScope.launch {
+                snackbarHostState.showSnackbar("Görüntülü arama için mikrofon ve kamera izni gerekli.")
+            }
+        }
+    }
+    val runWithAvPermission: (() -> Unit) -> Unit = { action ->
+        val micOk = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val camOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (micOk && camOk) {
+            action()
+        } else {
+            pendingCallAction = action
+            avPermissionLauncher.launch(
+                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+            )
         }
     }
 
@@ -621,6 +672,7 @@ private fun AuthenticatedImaChatShell(
     var inspectedUserUid by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectedOwnProfileFromStatus by rememberSaveable { mutableStateOf(false) }
     var statusViewerSession by remember { mutableStateOf<StatusViewerSession?>(null) }
+    var isStatusComposerOpen by remember { mutableStateOf(false) }
     var showSettingsMain by rememberSaveable { mutableStateOf(false) }
     var showAdminPanel by rememberSaveable { mutableStateOf(false) }
     var selectedSettingsCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -787,6 +839,10 @@ private fun AuthenticatedImaChatShell(
             blocked = blockedUids,
             following = myFollowingUids,
             followers = myFollowerUidsGlobal
+        )
+        groupCallsViewModel.syncUserContext(
+            settings = settings,
+            blocked = blockedUids
         )
     }
     val totalUnreadChats = remember(allChats, uid) {
@@ -1086,6 +1142,7 @@ private fun AuthenticatedImaChatShell(
         showNotifications ||
         inspectedUserUid != null ||
         inspectedOwnProfileFromStatus ||
+        isStatusComposerOpen ||
         showSettingsMain ||
         showAdminPanel ||
         selectedSettingsCategory != null
@@ -1195,6 +1252,13 @@ private fun AuthenticatedImaChatShell(
                         state = activeCallState,
                         onExpand = { callsViewModel.setMinimized(false) },
                         onHangUp = { callsViewModel.endCurrentCall() }
+                    )
+                }
+                if (groupCallState.phase != GroupCallPhase.IDLE && groupCallState.isMinimized) {
+                    ActiveGroupCallMiniBanner(
+                        state = groupCallState,
+                        onExpand = { groupCallsViewModel.setMinimized(false) },
+                        onLeave = { groupCallsViewModel.leaveCurrentCall() }
                     )
                 }
                 if (maintenanceConfig.enabled && isOfficialImaChat && !showAdminPanel && !isFullScreenOverlay) {
@@ -1472,6 +1536,33 @@ private fun AuthenticatedImaChatShell(
                             runWithMicrophonePermission {
                                 callsViewModel.startVoiceCall(me, target)
                             }
+                        },
+                        onStartVideoCall = { target ->
+                            val me = effectiveMyProfile ?: return@ChatDetailScreen
+                            runWithAvPermission {
+                                callsViewModel.startVideoCall(me, target)
+                            }
+                        },
+                        activeGroupCall = activeGroupCalls.firstOrNull { it.chatId == openChatId },
+                        onStartGroupCall = { room, mediaType ->
+                            val me = effectiveMyProfile ?: return@ChatDetailScreen
+                            if (mediaType == CallMediaType.VIDEO) {
+                                runWithAvPermission {
+                                    groupCallsViewModel.startGroupCall(room, me, unblockedDirectory, mediaType)
+                                }
+                            } else {
+                                runWithMicrophonePermission {
+                                    groupCallsViewModel.startGroupCall(room, me, unblockedDirectory, mediaType)
+                                }
+                            }
+                        },
+                        onJoinGroupCall = { gcall ->
+                            val isVid = gcall.mediaType.equals(CallMediaType.VIDEO.name, ignoreCase = true)
+                            if (isVid) {
+                                runWithAvPermission { groupCallsViewModel.joinGroupCall(gcall) }
+                            } else {
+                                runWithMicrophonePermission { groupCallsViewModel.joinGroupCall(gcall) }
+                            }
                         }
                     )
                 }
@@ -1601,7 +1692,8 @@ private fun AuthenticatedImaChatShell(
                                         activeStoryIndex = startStoryIdx,
                                         pausedForProfile = false
                                     )
-                                }
+                                },
+                                onComposerVisibilityChanged = { isStatusComposerOpen = it }
                             )
 
                             MainTab.CALLS -> CallsScreen(
@@ -1609,10 +1701,16 @@ private fun AuthenticatedImaChatShell(
                                 currentUid = uid,
                                 directoryProfiles = unblockedDirectory,
                                 blockedUids = blockedUids,
-                                onStartCall = { target ->
+                                onStartCall = { target, isVideo ->
                                     val me = effectiveMyProfile ?: return@CallsScreen
-                                    runWithMicrophonePermission {
-                                        callsViewModel.startVoiceCall(me, target)
+                                    if (isVideo) {
+                                        runWithAvPermission {
+                                            callsViewModel.startVideoCall(me, target)
+                                        }
+                                    } else {
+                                        runWithMicrophonePermission {
+                                            callsViewModel.startVoiceCall(me, target)
+                                        }
                                     }
                                 },
                                 onOpenUserProfile = { targetUid ->
@@ -1856,8 +1954,10 @@ private fun AuthenticatedImaChatShell(
         VoiceCallOverlay(
             state = activeCallState,
             onAccept = {
-                runWithMicrophonePermission {
-                    callsViewModel.acceptIncomingCall()
+                if (activeCallState.isVideo) {
+                    runWithAvPermission { callsViewModel.acceptIncomingCall() }
+                } else {
+                    runWithMicrophonePermission { callsViewModel.acceptIncomingCall() }
                 }
             },
             onReject = { callsViewModel.rejectIncomingCall() },
@@ -1865,7 +1965,74 @@ private fun AuthenticatedImaChatShell(
             onToggleMute = { callsViewModel.toggleMute() },
             onToggleSpeakerQuick = { callsViewModel.toggleSpeakerQuick() },
             onSelectRoute = { route -> callsViewModel.selectAudioRoute(route) },
-            onMinimize = { callsViewModel.setMinimized(true) }
+            onMinimize = { callsViewModel.setMinimized(true) },
+            onToggleCamera = { callsViewModel.toggleCamera() },
+            onSwitchCamera = { callsViewModel.switchCamera() },
+            onAttachLocalRenderer = { r -> callsViewModel.attachLocalVideoRenderer(r) },
+            onAttachRemoteRenderer = { r -> callsViewModel.attachRemoteVideoRenderer(r) },
+            onDetachLocalRenderer = { r -> callsViewModel.detachLocalVideoRenderer(r) },
+            onDetachRemoteRenderer = { r -> callsViewModel.detachRemoteVideoRenderer(r) },
+            addParticipantCandidates = unblockedDirectory.filter { it.uid != uid },
+            onAddParticipants = { added ->
+                val me = effectiveMyProfile ?: return@VoiceCallOverlay
+                if (added.isEmpty()) return@VoiceCallOverlay
+                val peerUid = activeCallState.peerUid
+                val existingPeer = unblockedDirectory.firstOrNull { it.uid == peerUid } ?: PublicProfile(
+                    uid = peerUid,
+                    username = activeCallState.peerUsername,
+                    usernameLower = activeCallState.peerUsername.lowercase(),
+                    displayName = activeCallState.peerDisplayName,
+                    photoUrl = activeCallState.peerPhotoUrl
+                )
+                val isVid = activeCallState.isVideo
+                val upgradeAction: () -> Unit = {
+                    val prev = callsViewModel.releaseForGroupUpgrade()
+                    groupCallsViewModel.upgradeFromDirectCall(
+                        starter = me,
+                        existingPeer = existingPeer,
+                        newProfiles = added,
+                        isVideo = prev.isVideo
+                    )
+                }
+                if (isVid) {
+                    runWithAvPermission(upgradeAction)
+                } else {
+                    runWithMicrophonePermission(upgradeAction)
+                }
+            }
+        )
+    }
+
+    if (groupCallState.phase != GroupCallPhase.IDLE && !groupCallState.isMinimized) {
+        GroupCallOverlay(
+            state = groupCallState,
+            currentUid = uid,
+            myProfile = effectiveMyProfile,
+            addParticipantCandidates = unblockedDirectory.filter { it.uid != uid },
+            onAccept = {
+                val activeGCall = groupCallState.call ?: return@GroupCallOverlay
+                if (groupCallState.isVideo) {
+                    runWithAvPermission { groupCallsViewModel.joinGroupCall(activeGCall) }
+                } else {
+                    runWithMicrophonePermission { groupCallsViewModel.joinGroupCall(activeGCall) }
+                }
+            },
+            onDecline = { groupCallsViewModel.declineIncomingCall() },
+            onLeave = { groupCallsViewModel.leaveCurrentCall() },
+            onToggleMute = { groupCallsViewModel.toggleMute() },
+            onToggleCamera = { groupCallsViewModel.toggleCamera() },
+            onSwitchCamera = { groupCallsViewModel.switchCamera() },
+            onToggleSpeakerQuick = { groupCallsViewModel.toggleSpeakerQuick() },
+            onSelectRoute = { route -> groupCallsViewModel.selectAudioRoute(route) },
+            onMinimize = { groupCallsViewModel.setMinimized(true) },
+            onAddParticipants = { added ->
+                val me = effectiveMyProfile ?: return@GroupCallOverlay
+                groupCallsViewModel.addParticipants(me, added)
+            },
+            onAttachLocalRenderer = { r, isPip -> groupCallsViewModel.attachLocalVideoRenderer(r, isPip) },
+            onDetachLocalRenderer = { r -> groupCallsViewModel.detachLocalVideoRenderer(r) },
+            onAttachRemoteRenderer = { remoteUid, r -> groupCallsViewModel.attachRemoteVideoRenderer(remoteUid, r) },
+            onDetachRemoteRenderer = { remoteUid, r -> groupCallsViewModel.detachRemoteVideoRenderer(remoteUid, r) }
         )
     }
 

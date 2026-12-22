@@ -185,95 +185,6 @@ class AuthRepository(
         }
     }
 
-    suspend fun loginWithDemoAccount(demo: DemoAccount): Result<Unit> {
-        val username = normalizeUsername(demo.username)
-        val email = demo.email.trim()
-        checkMaxProfileLimitForLogin(email, username)?.let { return Result.failure(it) }
-
-        return try {
-            try {
-                val result = auth.signInWithEmailAndPassword(email, demo.password).await()
-                val firebaseUser = result.user
-                    ?: return Result.failure(IllegalStateException("Demo oturumu açılamadı."))
-                val uid = firebaseUser.uid
-
-                val modSnap = runCatching {
-                    db.collection("user_moderation").document(uid).get().await()
-                }.getOrNull()
-                if (modSnap?.getString("status") == "DELETED") {
-                    return Result.success(Unit)
-                }
-
-                val userSnap = db.collection("users").document(uid).get().await()
-                if (!userSnap.exists()) {
-                    initializeUserDocuments(
-                        uid = uid,
-                        username = username,
-                        email = email,
-                        displayName = demo.displayName,
-                        bio = demo.bio,
-                        firebaseUser = firebaseUser,
-                        allowExistingUsername = true
-                    )
-                } else {
-                    markUserOnline(uid)
-                }
-                recordAuthenticatedUser(uid, email, demo.password, fallbackUsername = username, fallbackDisplayName = demo.displayName)
-                Result.success(Unit)
-            } catch (signInError: Exception) {
-                if (signInError is CancellationException) throw signInError
-                val shouldProvisionDemo = signInError is FirebaseAuthInvalidUserException ||
-                    signInError is FirebaseAuthInvalidCredentialsException
-
-                if (!shouldProvisionDemo) {
-                    return Result.failure(IllegalStateException(mapFriendlyAuthError(signInError)))
-                }
-
-                val existingUsernameSnap = db.collection("usernames").document(username).get().await()
-                if (existingUsernameSnap.exists()) {
-                    return Result.failure(IllegalStateException(mapFriendlyAuthError(signInError)))
-                }
-
-                val authResult = auth.createUserWithEmailAndPassword(email, demo.password).await()
-                val firebaseUser = authResult.user
-                    ?: return Result.failure(IllegalStateException("Demo hesabı oluşturulamadı."))
-                val uid = firebaseUser.uid
-
-                try {
-                    initializeUserDocuments(
-                        uid = uid,
-                        username = username,
-                        email = email,
-                        displayName = demo.displayName,
-                        bio = demo.bio,
-                        firebaseUser = firebaseUser
-                    )
-                } catch (txError: Exception) {
-                    if (txError is CancellationException) throw txError
-                    try {
-                        firebaseUser.delete().await()
-                    } catch (_: Exception) {
-                    }
-                    handleFirestoreError(txError, OperationType.WRITE, "users/$uid")
-                    return Result.failure(IllegalStateException(mapFriendlyAuthError(txError)))
-                }
-                multiAccountManager?.recordSignedInAccount(
-                    uid = uid,
-                    username = username,
-                    displayName = demo.displayName,
-                    email = email,
-                    photoUrl = "",
-                    password = demo.password
-                )
-                Result.success(Unit)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(IllegalStateException(mapFriendlyAuthError(e)))
-        }
-    }
-
     private suspend fun initializeUserDocuments(
         uid: String,
         username: String,
@@ -533,26 +444,11 @@ class AuthRepository(
                 trimmed
             } else {
                 val usernameInput = cleanUsername(trimmed)
-                val normalizedInput = normalizeUsername(usernameInput)
                 if (!isValidUsernameFormat(usernameInput)) {
                     return Result.failure(IllegalArgumentException("Geçersiz kullanıcı adı formatı."))
                 }
-                val fromIndex = resolveEmailForUsername(usernameInput)
-                if (fromIndex != null) {
-                    fromIndex
-                } else {
-                    val matchingDemo = DemoAccountCatalog.accounts.firstOrNull {
-                        normalizeUsername(it.username) == normalizedInput
-                    }
-                    if (matchingDemo != null) {
-                        if (password == matchingDemo.password) {
-                            return loginWithDemoAccount(matchingDemo)
-                        }
-                        matchingDemo.email
-                    } else {
-                        return Result.failure(IllegalArgumentException("Bu kullanıcı adına ait bir hesap bulunamadı."))
-                    }
-                }
+                resolveEmailForUsername(usernameInput)
+                    ?: return Result.failure(IllegalArgumentException("Bu kullanıcı adına ait bir hesap bulunamadı."))
             }
 
             val resolvedUsernameInput = if (isEmailAttempt) "" else cleanUsername(trimmed)

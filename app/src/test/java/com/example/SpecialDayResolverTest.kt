@@ -115,9 +115,24 @@ class SpecialDayResolverTest {
     }
 
     @Test
+    fun `march 9 app founding anniversary resolves every year`() {
+        val mar9_2026 = SpecialDayResolver.resolveForDate(2026, 3, 9)
+        assertNotNull(mar9_2026)
+        assertEquals(SpecialDayKind.ANNIVERSARY, mar9_2026?.kind)
+        assertTrue(mar9_2026?.message?.contains("9 Mart") == true)
+        assertTrue(mar9_2026?.message?.contains("Kuruluş Yıl Dönümü") == true)
+
+        val mar9_2027 = SpecialDayResolver.resolveForDate(2027, 3, 9)
+        assertNotNull(mar9_2027)
+        assertEquals(SpecialDayKind.ANNIVERSARY, mar9_2027?.kind)
+        assertTrue(mar9_2027?.message?.contains("Kuruluş Yıl Dönümü") == true)
+        assertTrue(mar9_2027?.message?.contains("Ramazan Bayramınız") == true)
+    }
+
+    @Test
     fun `excluded and ordinary days return null`() {
         assertNull(SpecialDayResolver.resolveForDate(2026, 2, 14)) // Sevgililer Günü hariç
-        assertNull(SpecialDayResolver.resolveForDate(2026, 3, 9))
+        assertNull(SpecialDayResolver.resolveForDate(2026, 3, 10))
         assertNull(SpecialDayResolver.resolveForDate(2026, 11, 24))
         assertNull(SpecialDayResolver.resolveForDate(2026, 12, 15))
         assertNull(SpecialDayResolver.headerBadgeLabel(2026, 12, 15))

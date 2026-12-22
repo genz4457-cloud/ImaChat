@@ -123,8 +123,8 @@ import com.example.core.util.GifStudioUtils
 import com.example.core.util.MediaUtils
 import com.example.features.chat.SearchableEmojiPickerContent
 import com.example.ui.components.ImeAwareBackHandler
-import com.example.ui.components.ImeDismissOnBackEffect
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.ModalSheetImeBackHandler
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
@@ -200,8 +200,6 @@ fun VerticalStatusComposerScreen(
         questionDraft: StatusQuestionDraft
     ) -> Unit
 ) {
-    ImeAwareBackHandler { onBack() }
-
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val scope = rememberCoroutineScope()
@@ -271,6 +269,17 @@ fun VerticalStatusComposerScreen(
     var showTemplateSheet by remember { mutableStateOf(false) }
     var showLayersSheet by remember { mutableStateOf(false) }
     var showStudioSettingsSheet by remember { mutableStateOf(false) }
+    val isAnyComposerSheetOpen = showTextEditorSheet ||
+        showEmojiPickerSheet ||
+        showStickerSheet ||
+        showQuestionBoxEditorSheet ||
+        showPollEditorSheet ||
+        showStudioSettingsSheet ||
+        showMusicPickerSheet ||
+        showTemplateSheet ||
+        showLayersSheet ||
+        gifPickerMode != null
+    ImeAwareBackHandler(enabled = !isAnyComposerSheetOpen) { onBack() }
     var activeDockTab by remember { mutableStateOf(StudioDockTab.DESIGN) }
     var showVerticalGuide by remember { mutableStateOf(false) }
     var showHorizontalGuide by remember { mutableStateOf(false) }
@@ -1893,9 +1902,9 @@ fun VerticalStatusComposerScreen(
             onDismissRequest = { showEmojiPickerSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surface,
-            properties = imeAwareModalSheetProperties()
+            properties = nonDismissingModalSheetProperties()
         ) {
-            ImeDismissOnBackEffect()
+            ModalSheetImeBackHandler(onDismiss = { showEmojiPickerSheet = false })
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

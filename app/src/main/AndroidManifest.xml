@@ -21,6 +21,13 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:largeHeap="true"
@@ -79,7 +86,7 @@
                     android:scheme="imachat"
                     android:host="join" />
             </intent-filter>
-            <intent-filter>
+            <intent-filter android:autoVerify="false">
                 <action android:name="android.intent.action.VIEW" />
 
                 <category android:name="android.intent.category.DEFAULT" />
@@ -100,7 +107,7 @@
                     android:scheme="imachat"
                     android:host="post" />
             </intent-filter>
-            <intent-filter>
+            <intent-filter android:autoVerify="false">
                 <action android:name="android.intent.action.VIEW" />
 
                 <category android:name="android.intent.category.DEFAULT" />
@@ -117,24 +124,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <data
-                    android:scheme="https"
-                    android:host="gen-lang-client-0491992153.firebaseapp.com"
-                    android:pathPrefix="/__/auth/action" />
-                <data
-                    android:scheme="https"
-                    android:host="gen-lang-client-0491992153.firebaseapp.com"
-                    android:pathPrefix="/__/auth/links" />
-                <data
-                    android:scheme="https"
-                    android:host="gen-lang-client-0491992153.web.app"
-                    android:pathPrefix="/__/auth/action" />
-                <data
-                    android:scheme="https"
-                    android:host="gen-lang-client-0491992153.web.app"
-                    android:pathPrefix="/__/auth/links" />
+                <data android:scheme="https" />
+                <data android:host="gen-lang-client-0491992153.firebaseapp.com" />
+                <data android:host="gen-lang-client-0491992153.web.app" />
+                <data android:pathPrefix="/__/auth/action" />
+                <data android:pathPrefix="/__/auth/links" />
             </intent-filter>
-            <intent-filter>
+            <intent-filter android:autoVerify="false">
                 <action android:name="android.intent.action.VIEW" />
 
                 <category android:name="android.intent.category.DEFAULT" />

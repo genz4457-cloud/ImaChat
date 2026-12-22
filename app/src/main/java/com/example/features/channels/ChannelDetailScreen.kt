@@ -1,6 +1,11 @@
 package com.example.features.channels
 
 import android.net.Uri
+import java.io.File
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import com.example.features.chat.ChatLinkUtils
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -173,6 +178,8 @@ fun ChannelDetailScreen(
 
     var inputText by rememberSaveable { mutableStateOf("") }
     var pendingPhotoUrl by rememberSaveable { mutableStateOf("") }
+    var pendingFileUrl by rememberSaveable { mutableStateOf("") }
+    var pendingFileName by rememberSaveable { mutableStateOf("") }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var previewImageUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var editingMessage by remember { mutableStateOf<ChannelMessage?>(null) }
@@ -199,6 +206,37 @@ fun ChannelDetailScreen(
                     pendingPhotoUrl = dataUrl
                 } else {
                     Toast.makeText(context, "Fotoğraf yüklenemedi.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val prepared = withContext(Dispatchers.IO) {
+                val copied = MediaUtils.copyMediaToAppCache(context, uri, "doc") ?: return@withContext null
+                val (fileUriStr, name) = copied
+                val pathStr = Uri.parse(fileUriStr).path
+                val file = pathStr?.let { File(it) }
+                if (file == null || !file.exists()) return@withContext null
+                val mime = context.contentResolver.getType(uri) ?: MediaUtils.guessMimeFromName(name)
+                val dataUrl = MediaUtils.encodeFileToDataUrl(file, mime)
+                if (dataUrl == null) "TOO_LARGE" to name else dataUrl to name
+            }
+            when {
+                prepared == null -> Toast.makeText(context, "Dosya yüklenemedi.", Toast.LENGTH_SHORT).show()
+                prepared.first == "TOO_LARGE" -> Toast.makeText(
+                    context,
+                    "Dosya çok büyük. Lütfen 200 KB altındaki dosyaları gönderin.",
+                    Toast.LENGTH_LONG
+                ).show()
+                else -> {
+                    pendingPhotoUrl = ""
+                    pendingFileUrl = prepared.first
+                    pendingFileName = prepared.second
                 }
             }
         }
@@ -471,6 +509,14 @@ fun ChannelDetailScreen(
                             ) {
                                 Icon(Icons.Rounded.PhotoLibrary, contentDescription = strings.photo, tint = PrimaryBlue)
                             }
+                            IconButton(
+                                onClick = {
+                                    filePicker.launch(arrayOf("*/*"))
+                                },
+                                modifier = Modifier.testTag("channel_attach_file_button")
+                            ) {
+                                Icon(Icons.Rounded.AttachFile, contentDescription = "Dosya", tint = PrimaryBlue)
+                            }
                             OutlinedTextField(
                                 value = inputText,
                                 onValueChange = { inputText = it },
@@ -484,15 +530,18 @@ fun ChannelDetailScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
                                 onClick = {
-                                    if (inputText.isNotBlank() || pendingPhotoUrl.isNotBlank()) {
+                                    if (inputText.isNotBlank() || pendingPhotoUrl.isNotBlank() || pendingFileUrl.isNotBlank()) {
                                         channelViewModel.sendMessage(
                                             channel = activeCh,
                                             senderProfile = myProfile,
                                             text = inputText,
-                                            mediaUrl = pendingPhotoUrl
+                                            mediaUrl = pendingPhotoUrl.ifBlank { pendingFileUrl },
+                                            mediaName = pendingFileName
                                         )
                                         inputText = ""
                                         pendingPhotoUrl = ""
+                                        pendingFileUrl = ""
+                                        pendingFileName = ""
                                     }
                                 },
                                 shape = CircleShape,
@@ -773,25 +822,100 @@ private fun ChannelMessageCard(
 
             if (message.mediaUrl.isNotBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(message.mediaUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onOpenImage(message.mediaUrl) }
-                )
+                val isImage = message.mediaUrl.startsWith("data:image", ignoreCase = true) ||
+                    message.mediaName.lowercase().let { n ->
+                        n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") ||
+                            n.endsWith(".gif") || n.endsWith(".webp")
+                    } || message.mediaName.isBlank()
+                if (isImage && message.mediaName.isBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(message.mediaUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onOpenImage(message.mediaUrl) }
+                    )
+                } else if (isImage && message.mediaUrl.startsWith("data:image")) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(message.mediaUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onOpenImage(message.mediaUrl) }
+                    )
+                } else {
+                    val fileContext = LocalContext.current
+                    val scopeFile = rememberCoroutineScope()
+                    Surface(
+                        onClick = {
+                            scopeFile.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    MediaUtils.downloadAndOpenChatFile(
+                                        fileContext,
+                                        message.mediaUrl,
+                                        message.mediaName.ifBlank { "dosya" }
+                                    )
+                                }
+                                result.onFailure { err ->
+                                    Toast.makeText(
+                                        fileContext,
+                                        err.message ?: "Dosya açılamadı.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Description, contentDescription = null, tint = PrimaryBlue)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = message.mediaName.ifBlank { "Dosya" },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "İndir / Aç",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(Icons.Rounded.Download, contentDescription = null, tint = PrimaryBlue)
+                        }
+                    }
+                }
             }
 
             if (message.text.isNotBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
-                Text(
+                val msgContext = LocalContext.current
+                val linked = ChatLinkUtils.buildLinkedMessageText(
                     text = message.text,
+                    linkColor = PrimaryBlue,
+                    clickable = true,
+                    onOpenUrl = { url -> ChatLinkUtils.openUrlInBrowser(msgContext, url) }
+                )
+                Text(
+                    text = linked,
                     style = MaterialTheme.typography.bodyLarge.copy(
                         fontSize = 16.5.sp,
                         lineHeight = 23.sp

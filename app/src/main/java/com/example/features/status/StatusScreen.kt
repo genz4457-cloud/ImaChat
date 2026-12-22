@@ -113,6 +113,7 @@ fun StatusScreen(
     pendingQuestionReply: com.example.core.model.StatusQuestionResponse? = null,
     onConsumePendingQuestionReply: () -> Unit = {},
     onOpenStatusViewer: (groups: List<StatusAuthorGroup>, authorUid: String, startStoryIndex: Int) -> Unit = { _, _, _ -> },
+    onComposerVisibilityChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -123,6 +124,12 @@ fun StatusScreen(
     val uid = statusViewModel.currentUserId
 
     var showComposer by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showComposer) {
+        onComposerVisibilityChanged(showComposer)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onComposerVisibilityChanged(false) }
+    }
     var composerLaunchActionName by rememberSaveable { mutableStateOf(StatusComposerLaunchAction.NONE.name) }
     var selectedFilter by rememberSaveable { mutableStateOf(StatusFeedFilter.ALL.name) }
     var activeQuestionReply by remember { mutableStateOf<com.example.core.model.StatusQuestionResponse?>(null) }

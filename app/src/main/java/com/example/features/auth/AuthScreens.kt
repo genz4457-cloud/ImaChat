@@ -27,15 +27,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Language
@@ -68,7 +65,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -98,7 +94,6 @@ import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PurpleAccent
 import com.example.ui.theme.Turquoise
 import kotlinx.coroutines.delay
-import java.util.Locale
 
 @Composable
 fun SplashScreen(onFinished: () -> Unit) {
@@ -369,22 +364,14 @@ fun AuthScreen(
                 }
             }
 
-            if (!isRegisterMode) {
-                if (savedAccounts.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(20.dp))
-                    SavedAccountsSection(
-                        accounts = savedAccounts,
-                        isLoading = state.isLoading,
-                        switchingAccountUid = state.switchingAccountUid,
-                        onSelectAccount = { viewModel.switchToSavedAccount(it) },
-                        onRemoveAccount = { viewModel.removeSavedAccount(it.uid) }
-                    )
-                }
+            if (!isRegisterMode && savedAccounts.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(20.dp))
-                DemoAccountsSection(
+                SavedAccountsSection(
+                    accounts = savedAccounts,
                     isLoading = state.isLoading,
-                    loadingDemoUsername = state.loadingDemoUsername,
-                    onSelectDemo = { demo -> viewModel.loginWithDemo(demo) }
+                    switchingAccountUid = state.switchingAccountUid,
+                    onSelectAccount = { viewModel.switchToSavedAccount(it) },
+                    onRemoveAccount = { viewModel.removeSavedAccount(it.uid) }
                 )
             }
             Spacer(modifier = Modifier.height(24.dp))
@@ -812,168 +799,6 @@ private fun SavedAccountsSection(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DemoAccountsSection(
-    isLoading: Boolean,
-    loadingDemoUsername: String?,
-    onSelectDemo: (DemoAccount) -> Unit
-) {
-    val strings = LocalAppStrings.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            GradientIconBadge(
-                icon = Icons.Rounded.Bolt,
-                gradientColors = listOf(Turquoise, PrimaryBlue),
-                size = 34.dp,
-                iconSize = 18.dp,
-                cornerRadius = 10.dp
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = strings.demoAccountsTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = strings.demoAccountsSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            DemoAccountCatalog.accounts.forEach { demo ->
-                val isThisLoading = loadingDemoUsername == demo.username
-                val initials = demo.displayName
-                    .split(" ")
-                    .filter { it.isNotBlank() }
-                    .take(2)
-                    .joinToString("") { it.take(1).uppercase(Locale.getDefault()) }
-
-                Surface(
-                    onClick = { if (!isLoading) onSelectDemo(demo) },
-                    enabled = !isLoading,
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isThisLoading) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                        }
-                    ),
-                    tonalElevation = 1.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("demo_account_${demo.id}")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Brush.linearGradient(demo.gradientColors)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = initials,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = demo.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = demo.gradientColors.first().copy(alpha = 0.14f)
-                                ) {
-                                    Text(
-                                        text = demo.roleLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = demo.gradientColors.first(),
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "@${demo.username}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        if (isThisLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.5.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = strings.oneTapLogin,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Login,
-                                        contentDescription = strings.oneTapLogin,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
                             }
                         }
                     }

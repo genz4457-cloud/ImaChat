@@ -144,10 +144,11 @@ import com.example.core.model.safeEnum
 import com.example.core.util.DateFormatUtils
 import com.example.core.util.GifStudioUtils
 import com.example.ui.components.ImeDismissOnBackEffect
+import com.example.ui.components.ModalSheetImeBackHandler
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VerifiedAccountBadge
 import com.example.ui.components.imeAwareDialogProperties
-import com.example.ui.components.imeAwareModalSheetProperties
+import com.example.ui.components.nonDismissingModalSheetProperties
 import com.example.ui.components.lazyListScrollbar
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.Turquoise
@@ -1081,9 +1082,9 @@ fun StatusViewerDialog(
             onDismissRequest = { showCommentsSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             contentWindowInsets = { WindowInsets(0) },
-            properties = imeAwareModalSheetProperties()
+            properties = nonDismissingModalSheetProperties()
         ) {
-            ImeDismissOnBackEffect()
+            ModalSheetImeBackHandler(onDismiss = { showCommentsSheet = false })
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

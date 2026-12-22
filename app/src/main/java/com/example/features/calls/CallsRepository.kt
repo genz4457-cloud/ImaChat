@@ -3,6 +3,7 @@ package com.example.features.calls
 import com.example.core.firebase.OperationType
 import com.example.core.firebase.handleFirestoreError
 import com.example.core.model.CallIceCandidate
+import com.example.core.model.CallMediaType
 import com.example.core.model.CallStatus
 import com.example.core.model.ChatType
 import com.example.core.model.MessageType
@@ -41,15 +42,27 @@ class CallsRepository(
         "onlineNow" to profile.onlineNow
     )
 
-    private fun callChatSummaryText(status: CallStatus, durationSec: Long): String = when (status) {
-        CallStatus.RINGING -> "Sesli arama yapılıyor..."
-        CallStatus.ACCEPTED -> "Sesli arama devam ediyor"
-        CallStatus.ENDED -> if (durationSec > 0L) "Sesli arama • ${formatCallDuration(durationSec)}" else "Sesli arama"
-        CallStatus.MISSED -> "Cevapsız sesli arama"
-        CallStatus.REJECTED -> "Reddedilen sesli arama"
-        CallStatus.CANCELLED -> "İptal edilen sesli arama"
-        CallStatus.BUSY -> "Kullanıcı meşgul"
+    private fun callChatSummaryText(
+        status: CallStatus,
+        durationSec: Long,
+        mediaType: CallMediaType = CallMediaType.AUDIO
+    ): String {
+        val isVideo = mediaType == CallMediaType.VIDEO
+        val kind = if (isVideo) "Görüntülü arama" else "Sesli arama"
+        return when (status) {
+            CallStatus.RINGING -> if (isVideo) "Görüntülü arama yapılıyor..." else "Sesli arama yapılıyor..."
+            CallStatus.ACCEPTED -> if (isVideo) "Görüntülü arama devam ediyor" else "Sesli arama devam ediyor"
+            CallStatus.ENDED -> if (durationSec > 0L) "$kind • ${formatCallDuration(durationSec)}" else kind
+            CallStatus.MISSED -> if (isVideo) "Cevapsız görüntülü arama" else "Cevapsız sesli arama"
+            CallStatus.REJECTED -> if (isVideo) "Reddedilen görüntülü arama" else "Reddedilen sesli arama"
+            CallStatus.CANCELLED -> if (isVideo) "İptal edilen görüntülü arama" else "İptal edilen sesli arama"
+            CallStatus.BUSY -> "Kullanıcı meşgul"
+        }
     }
+
+    private fun callEmoji(mediaType: CallMediaType): String =
+        if (mediaType == CallMediaType.VIDEO) "📹" else "📞"
+
 
     fun canCallUser(
         target: PublicProfile,
@@ -98,7 +111,8 @@ class CallsRepository(
 
     suspend fun createCall(
         caller: PublicProfile,
-        callee: PublicProfile
+        callee: PublicProfile,
+        mediaType: CallMediaType = CallMediaType.AUDIO
     ): Result<String> {
         val uid = requireUid()
         if (uid == callee.uid) {
@@ -112,10 +126,11 @@ class CallsRepository(
                 "participantUids" to listOf(uid, callee.uid),
                 "callerUsername" to caller.username.take(30),
                 "callerDisplayName" to caller.displayName.ifBlank { caller.username }.take(60),
-                "callerPhotoUrl" to caller.photoUrl,
+                "callerPhotoUrl" to caller.photoUrl.take(350000),
                 "calleeUsername" to callee.username.take(30),
                 "calleeDisplayName" to callee.displayName.ifBlank { callee.username }.take(60),
-                "calleePhotoUrl" to callee.photoUrl,
+                "calleePhotoUrl" to callee.photoUrl.take(350000),
+                "mediaType" to mediaType.name,
                 "status" to CallStatus.RINGING.name,
                 "offerSdp" to "",
                 "answerSdp" to "",
@@ -126,7 +141,7 @@ class CallsRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             docRef.set(payload).await()
-            logCallInChatAndNotifications(callId = docRef.id, caller = caller.copy(uid = uid), callee = callee)
+            logCallInChatAndNotifications(callId = docRef.id, caller = caller.copy(uid = uid), callee = callee, mediaType = mediaType)
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -139,13 +154,14 @@ class CallsRepository(
     private suspend fun logCallInChatAndNotifications(
         callId: String,
         caller: PublicProfile,
-        callee: PublicProfile
+        callee: PublicProfile,
+        mediaType: CallMediaType = CallMediaType.AUDIO
     ) {
         val uid = caller.uid
         val chatId = directChatId(uid, callee.uid)
         val sortedIds = listOf(uid, callee.uid).sorted()
         val callerDisplay = caller.displayName.ifBlank { caller.username }.ifBlank { "Kullanıcı" }.take(60)
-        val preview = "📞 ${callChatSummaryText(CallStatus.RINGING, 0L)}"
+        val preview = "${callEmoji(mediaType)} ${callChatSummaryText(CallStatus.RINGING, 0L, mediaType)}"
 
         // 1) Mirror the call into the 1-on-1 chat so it appears in both users' Chats tab & chat room
         runCatching {
@@ -214,9 +230,10 @@ class CallsRepository(
                 "senderId" to uid,
                 "senderName" to callerDisplay,
                 "memberUids" to sortedIds,
-                "text" to callChatSummaryText(CallStatus.RINGING, 0L),
+                "text" to callChatSummaryText(CallStatus.RINGING, 0L, mediaType),
                 "messageType" to MessageType.CALL.name,
                 "mediaName" to CallStatus.RINGING.name,
+                "mediaUrl" to mediaType.name,
                 "mediaDurationSec" to 0L,
                 "reactions" to emptyMap<String, String>(),
                 "deliveredToUids" to listOf(uid),
@@ -244,7 +261,7 @@ class CallsRepository(
                 "actorPhotoUrl" to caller.photoUrl.takeIf { it.length <= 350000 }.orEmpty(),
                 "type" to NotificationType.VOICE_CALL.name,
                 "title" to callerDisplay.take(120),
-                "body" to "📞 Seni sesli aradı",
+                "body" to if (mediaType == CallMediaType.VIDEO) "📹 Seni görüntülü aradı" else "📞 Seni sesli aradı",
                 "targetId" to callId.take(128),
                 "read" to false,
                 "createdAt" to FieldValue.serverTimestamp()
@@ -340,7 +357,11 @@ class CallsRepository(
         durationSec: Long
     ) {
         val chatId = directChatId(callerUid, calleeUid)
-        val summary = callChatSummaryText(status, durationSec)
+        val mediaType = runCatching {
+            val raw = db.collection("calls").document(callId).get().await().getString("mediaType")
+            if (raw.equals(CallMediaType.VIDEO.name, ignoreCase = true)) CallMediaType.VIDEO else CallMediaType.AUDIO
+        }.getOrDefault(CallMediaType.AUDIO)
+        val summary = callChatSummaryText(status, durationSec, mediaType)
         runCatching {
             db.collection("chats").document(chatId)
                 .collection("messages").document("call_$callId")
@@ -348,6 +369,7 @@ class CallsRepository(
                     mapOf(
                         "text" to summary,
                         "mediaName" to status.name,
+                        "mediaUrl" to mediaType.name,
                         "mediaDurationSec" to durationSec.coerceIn(0L, 3600L),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -359,7 +381,7 @@ class CallsRepository(
             if (snap.exists() && snap.getString("lastMessageType") == MessageType.CALL.name) {
                 chatRef.update(
                     mapOf(
-                        "lastMessageText" to "📞 $summary",
+                        "lastMessageText" to "${callEmoji(mediaType)} $summary",
                         "perUserLastMessageText" to emptyMap<String, String>(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )

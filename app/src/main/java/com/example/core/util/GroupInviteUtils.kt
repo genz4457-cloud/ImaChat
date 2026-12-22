@@ -1,19 +1,37 @@
 package com.example.core.util
 
+import com.example.BuildConfig
 import java.security.SecureRandom
 
 object GroupInviteUtils {
-    const val INVITE_WEB_HOST = "imachat.app"
-    const val INVITE_WEB_PREFIX = "https://imachat.app/join/"
+    private fun shareBase(): String {
+        val configured = BuildConfig.SHARE_WEB_BASE_URL.trim().trimEnd('/')
+        if (configured.startsWith("https://") && !configured.contains("<")) return configured
+        val manifest = BuildConfig.UPDATE_MANIFEST_URL.trim()
+        val marker = "/updates/"
+        val idx = manifest.indexOf(marker)
+        if (manifest.startsWith("https://") && idx > 0 && !manifest.contains("<")) {
+            return manifest.substring(0, idx).trimEnd('/')
+        }
+        return "https://imachat.app"
+    }
+
+    val INVITE_WEB_HOST: String
+        get() = shareBase().removePrefix("https://").removePrefix("http://").substringBefore('/')
+
+    val INVITE_WEB_PREFIX: String
+        get() = shareBase().trimEnd('/') + "/join/"
+
     const val INVITE_SCHEME_PREFIX = "imachat://join/"
 
     private val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789".toCharArray()
     private val CODE_REGEX = Regex("^[A-Za-z0-9_-]{8,32}$")
-    private val URL_EXTRACT_REGEX = Regex(
-        """(?:https?://imachat\.app/join/|imachat://join/)([A-Za-z0-9_-]{8,32})(?:[/?#][^\s]*)?""",
-        RegexOption.IGNORE_CASE
-    )
     private val SECURE_RANDOM = SecureRandom()
+
+    private val URL_EXTRACT_REGEX = Regex(
+        pattern = """(?:https?://[^\s/]+(?:/[^\s/]+)*/join/|imachat://join/)([A-Za-z0-9_-]{8,32})(?:[/?#][^\s]*)?""",
+        option = RegexOption.IGNORE_CASE
+    )
 
     fun generateInviteCode(length: Int = 12): String {
         val safeLen = length.coerceIn(8, 32)
@@ -42,13 +60,18 @@ object GroupInviteUtils {
             if (CODE_REGEX.matches(matched)) return matched
         }
 
+        val afterJoin = trimmed.substringBefore('?').substringBefore('#').trimEnd('/')
+            .substringAfterLast("/join/", missingDelimiterValue = "")
+            .substringBefore('/')
+            .trim()
+        if (afterJoin.isNotBlank() && CODE_REGEX.matches(afterJoin)) return afterJoin
+
         val cleanedPath = trimmed
             .substringBefore('?')
             .substringBefore('#')
             .trimEnd('/')
             .substringAfterLast('/')
             .trim()
-
         return cleanedPath.takeIf { CODE_REGEX.matches(it) }
     }
 

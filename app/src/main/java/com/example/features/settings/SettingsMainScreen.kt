@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.SettingsSuggest
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -178,7 +179,7 @@ private data class SettingsSearchEntry(
     val category: SettingsCategory? = null
 )
 
-private val TURKISH_LOCALE = Locale("tr", "TR")
+private val TURKISH_LOCALE = Locale.forLanguageTag("tr-TR")
 
 private fun normalizeSettingsSearch(input: String): String {
     return input
@@ -291,10 +292,23 @@ private fun buildSettingsSearchEntries(
 
     // Calls
     item("call_who", SettingsCategory.CALLS, "Kimler Beni Arayabilir?", "Arama izinlerini doğrudan düzenleyin", "kimler arama cagri telefon izin")
-    item("call_notif", SettingsCategory.CALLS, "Arama Bildirimleri", "Gelen sesli aramaları ekranda ve zil sesiyle bildir", "arama bildirim zil sesli")
+    item("call_notif", SettingsCategory.CALLS, "Arama Bildirimleri", "Gelen sesli ve görüntülü aramaları ekranda ve zil sesiyle bildir", "arama bildirim zil sesli")
     item("call_speaker", SettingsCategory.CALLS, "Varsayılan Olarak Hoparlör", "Aramalar başladığında sesi otomatik hoparlörden ver", "hoparlor ses ahize dis ses")
     item("call_noise", SettingsCategory.CALLS, "Gürültü Bastırma", "Arka plan seslerini azaltarak konuşma netliğini artır", "gurultu bastirma mikrofon netlik ses")
-    item("call_vibrate", SettingsCategory.CALLS, "Aramada Titreşim", "Gelen sesli aramalarda cihazı titret", "titresim arama vibrate")
+    item("call_vibrate", SettingsCategory.CALLS, "Aramada Titreşim", "Gelen sesli ve görüntülü aramalarda cihazı titret", "titresim arama vibrate")
+    add(
+        SettingsSearchEntry(
+            id = "call_video_permission",
+            title = "Görüntülü Arama (Kamera İzni)",
+            subtitle = "Görüntülü görüşme kamera ayarlarını ve iznini yönetin",
+            sectionLabel = SettingsCategory.CALLS.localizedTitle(strings),
+            icon = Icons.Rounded.Videocam,
+            gradientColors = listOf(PurpleAccent, Color(0xFF4F46E5)),
+            keywords = "goruntulu arama kamera video izin yuz",
+            action = SettingsSearchAction.CATEGORY,
+            category = SettingsCategory.CALLS
+        )
+    )
 
     // Saved
     item("saved_posts", SettingsCategory.SAVED, "Kaydedilen Gönderiler", "Kaydettiğiniz gönderi ve içerikleri görün", "kaydedilen yer imleri bookmark")
@@ -683,10 +697,10 @@ fun SettingsMainScreen(
                     }
                 }
 
-                if (isOfficialAdmin && account != null) {
+                if (isOfficialAdmin) {
                     item(key = "imachat_admin_entry") {
                         Card(
-                            onClick = onOpenAdminPanel!!,
+                            onClick = onOpenAdminPanel,
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = PrimaryBlue.copy(alpha = 0.12f)

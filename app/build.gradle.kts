@@ -28,6 +28,19 @@ val resolvedUpdateManifestUrl = (project.findProperty("updateManifestUrl") as? S
   ?: releaseProps.getProperty("UPDATE_MANIFEST_URL")?.trim()?.takeIf { it.isNotEmpty() }
   ?: "https://<GITHUB_KULLANICI_ADI>.github.io/<REPO_ADI>/updates/version.json"
 
+val resolvedShareWebBaseUrl = run {
+  val fromProp = (project.findProperty("shareWebBaseUrl") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    ?: releaseProps.getProperty("SHARE_WEB_BASE_URL")?.trim()?.takeIf { it.isNotEmpty() }
+  if (fromProp != null) return@run fromProp.trimEnd('/')
+  val manifest = resolvedUpdateManifestUrl
+  // https://user.github.io/repo/updates/version.json -> https://user.github.io/repo
+  val marker = "/updates/"
+  val idx = manifest.indexOf(marker)
+  if (manifest.startsWith("https://") && idx > 0) manifest.substring(0, idx).trimEnd('/')
+  else "https://imachat.app"
+}
+val resolvedShareWebBaseUrlEscaped = resolvedShareWebBaseUrl.replace("\"", "\\\"")
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -43,6 +56,11 @@ android {
       "String",
       "UPDATE_MANIFEST_URL",
       "\"${resolvedUpdateManifestUrl.replace("\"", "\\\"")}\""
+    )
+    buildConfigField(
+      "String",
+      "SHARE_WEB_BASE_URL",
+      "\"$resolvedShareWebBaseUrlEscaped\""
     )
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
