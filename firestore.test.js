@@ -4026,5 +4026,200 @@ test("Voice calls log CALL messages in DM chat and VOICE_CALL notifications secu
   await assertFails(charlieDb.collection("notifications").doc("call_c1").get());
 });
 
+test("Video calls, group_calls, onlyAdminsCanCall, and adding participants enforce permissions", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate();
+  const grpId = "grp_video_test_1";
+  const dmId = `dm_${ALICE_UID}_${BOB_UID}`;
+
+  // 1) DM video call + CALL message mediaUrl update by callee
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(dmId).set({
+      chatType: "DIRECT",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      lastMessageText: "📹 Görüntülü arama yapılıyor...",
+      lastMessageType: "CALL",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("vcall_1").set({
+      callerUid: ALICE_UID,
+      calleeUid: BOB_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      mediaType: "VIDEO",
+      status: "RINGING",
+      offerSdp: "",
+      answerSdp: "",
+      durationSec: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(dmId).collection("messages").doc("call_vcall_1").set({
+      chatId: dmId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Görüntülü arama yapılıyor...",
+      messageType: "CALL",
+      mediaName: "RINGING",
+      mediaUrl: "VIDEO",
+      mediaDurationSec: 0,
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc(dmId).collection("messages").doc("call_vcall_1").update({
+      text: "Görüntülü arama • 00:45",
+      mediaName: "ENDED",
+      mediaUrl: "VIDEO",
+      mediaDurationSec: 45,
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // 2) Group chat with onlyAdminsCanCall = true
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(grpId).set({
+      chatType: "GROUP",
+      createdBy: ALICE_UID,
+      groupName: "Video Ekibi",
+      onlyAdminsCanMessage: false,
+      onlyAdminsCanCall: true,
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID],
+      pinnedByUids: [],
+      archivedByUids: [],
+      mutedByUids: [],
+      hiddenByUids: [],
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-admin Bob CANNOT toggle onlyAdminsCanCall or start a group call
+  await assertFails(
+    bobDb.collection("chats").doc(grpId).update({
+      onlyAdminsCanCall: false,
+      updatedAt: pastDate(50),
+    })
+  );
+  // Admin Alice CAN toggle onlyAdminsCanCall
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(grpId).update({
+      onlyAdminsCanCall: false,
+      updatedAt: pastDate(60),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(grpId).update({
+      onlyAdminsCanCall: true,
+      updatedAt: pastDate(55),
+    })
+  );
+  await assertFails(
+    bobDb.collection("group_calls").doc("gcall_denied").set({
+      chatId: grpId,
+      starterUid: BOB_UID,
+      mediaType: "VIDEO",
+      participantUids: [ALICE_UID, BOB_UID],
+      joinedUids: [BOB_UID],
+      declinedUids: [],
+      status: "ACTIVE",
+      durationSec: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin Alice CAN create a shared group VIDEO call
+  await assertSucceeds(
+    aliceDb.collection("group_calls").doc("gcall_1").set({
+      chatId: grpId,
+      groupName: "Video Ekibi",
+      starterUid: ALICE_UID,
+      mediaType: "VIDEO",
+      participantUids: [ALICE_UID, BOB_UID],
+      joinedUids: [ALICE_UID],
+      declinedUids: [],
+      memberSummaries: { [ALICE_UID]: { displayName: "Alice" } },
+      status: "ACTIVE",
+      durationSec: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-member Charlie CANNOT read gcall_1 before being added
+  await assertFails(charlieDb.collection("group_calls").doc("gcall_1").get());
+
+  // Existing participant Bob CAN join and add Charlie to the active group call
+  await assertSucceeds(
+    bobDb.collection("group_calls").doc("gcall_1").update({
+      joinedUids: [ALICE_UID, BOB_UID],
+      participantUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      memberSummaries: {
+        [ALICE_UID]: { displayName: "Alice" },
+        [CHARLIE_UID]: { displayName: "Charlie" },
+      },
+      updatedAt: pastDate(50),
+    })
+  );
+
+  // Now Charlie CAN read gcall_1 and join!
+  await assertSucceeds(charlieDb.collection("group_calls").doc("gcall_1").get());
+  await assertSucceeds(
+    charlieDb.collection("group_calls").doc("gcall_1").update({
+      joinedUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      updatedAt: pastDate(20),
+    })
+  );
+
+  // Existing participant CANNOT remove others from participantUids
+  await assertFails(
+    charlieDb.collection("group_calls").doc("gcall_1").update({
+      participantUids: [ALICE_UID, CHARLIE_UID],
+      updatedAt: pastDate(10),
+    })
+  );
+
+  // Peer signaling & ICE candidates work for participants
+  await assertSucceeds(
+    aliceDb.collection("group_calls").doc("gcall_1").collection("peers").doc(`${ALICE_UID}__${BOB_UID}`).set({
+      fromUid: ALICE_UID,
+      toUid: BOB_UID,
+      offerSdp: "v=0",
+      answerSdp: "",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("group_calls").doc("gcall_1").collection("candidates").doc("gcand_1").set({
+      senderUid: BOB_UID,
+      sdpMid: `${ALICE_UID}|0`,
+      sdpMLineIndex: 0,
+      candidate: "candidate:1 1 UDP 2122252543 192.168.1.1 54321 typ host",
+      createdAt: now,
+    })
+  );
+});
+
+
 
 
