@@ -658,7 +658,10 @@ service cloud.firestore {
                'title', 'description', 'imageUrls', 'visibilityPublic',
                'audienceUids', 'likesCount', 'commentsCount', 'sharesCount',
                'hideLikeCount', 'hideCommentCount', 'hideShareCount',
-               'allowComments', 'allowShare', 'createdAt', 'updatedAt'
+               'allowComments', 'allowShare',
+               'moderationStatus', 'moderationReason', 'moderationDurationLabel',
+               'moderatedUntil', 'moderatedByUid', 'moderatedAt',
+               'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.authorUid) &&
              data.authorUsername is string && data.authorUsername.size() >= 1 && data.authorUsername.size() <= 60 &&
@@ -679,8 +682,27 @@ service cloud.firestore {
              (!('hideShareCount' in data) || data.hideShareCount is bool) &&
              (!('allowComments' in data) || data.allowComments is bool) &&
              (!('allowShare' in data) || data.allowShare is bool) &&
+             (!('moderationStatus' in data) || data.moderationStatus == null || data.moderationStatus in ['ACTIVE', 'WARNED', 'RESTRICTED']) &&
+             isValidOptionalString(data, 'moderationReason', 300) &&
+             isValidOptionalString(data, 'moderationDurationLabel', 40) &&
+             (!('moderatedUntil' in data) || data.moderatedUntil == null || data.moderatedUntil is timestamp) &&
+             (!('moderatedByUid' in data) || data.moderatedByUid == null || data.moderatedByUid == '' || isValidId(data.moderatedByUid)) &&
+             (!('moderatedAt' in data) || data.moderatedAt == null || isValidTimestamp(data.moderatedAt)) &&
+             (!('moderationStatus' in data) || data.moderationStatus != 'RESTRICTED' || (
+               (data.get('moderationDurationLabel', '') == 'Sınırsız' && (!('moderatedUntil' in data) || data.moderatedUntil == null)) ||
+               ('moderatedUntil' in data &&
+                data.moderatedUntil is timestamp &&
+                data.moderatedUntil > request.time &&
+                data.get('moderationDurationLabel', '') in ['1 Gün', '3 Gün', '7 Gün', '1 Ay'])
+             )) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isPostUnrestricted(postData) {
+      return postData.get('moderationStatus', 'ACTIVE') != 'RESTRICTED' ||
+             (postData.get('moderationDurationLabel', '') != 'Sınırsız' &&
+              (!('moderatedUntil' in postData) || postData.moderatedUntil == null || postData.moderatedUntil <= request.time));
     }
 
     function isValidPostLike(data) {
@@ -1329,7 +1351,8 @@ service cloud.firestore {
     }
 
     function canReadPostData(postData) {
-      return postData.authorUid == request.auth.uid ||
+      return isOfficialImaChat() ||
+             postData.authorUid == request.auth.uid ||
              postData.visibilityPublic == true ||
              (request.auth.uid in postData.audienceUids &&
               exists(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + postData.authorUid)));
@@ -1339,21 +1362,28 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
                     isValidId(postId) &&
                     canReadPostData(existing());
-      allow list: if isSignedIn() &&
-                     (existing().authorUid == request.auth.uid ||
-                      existing().visibilityPublic == true ||
-                      request.auth.uid in existing().audienceUids);
+      allow list: if isOfficialImaChat() ||
+                     (isSignedIn() &&
+                      (existing().authorUid == request.auth.uid ||
+                       existing().visibilityPublic == true ||
+                       request.auth.uid in existing().audienceUids));
       allow create: if isSignedIn() &&
                        isValidId(postId) &&
                        isValidProfilePost(incoming()) &&
                        incoming().authorUid == request.auth.uid &&
-                       request.auth.uid in incoming().audienceUids;
+                       request.auth.uid in incoming().audienceUids &&
+                       incoming().get('moderationStatus', 'ACTIVE') == 'ACTIVE';
       allow update: if isSignedIn() &&
                        isValidId(postId) &&
                        isValidProfilePost(incoming()) &&
                        incoming().authorUid == existing().authorUid &&
                        incoming().createdAt == existing().createdAt &&
                        (
+                         (isOfficialImaChat() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'moderationStatus', 'moderationReason', 'moderationDurationLabel',
+                            'moderatedUntil', 'moderatedByUid', 'moderatedAt', 'updatedAt'
+                          ])) ||
                          (existing().authorUid == request.auth.uid &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'authorUsername', 'authorDisplayName', 'authorPhotoUrl',
@@ -1363,6 +1393,7 @@ service cloud.firestore {
                             'allowComments', 'allowShare', 'updatedAt'
                           ])) ||
                          (canReadPostData(existing()) &&
+                          isPostUnrestricted(existing()) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'likesCount', 'commentsCount', 'sharesCount'
                           ]) &&
@@ -1378,7 +1409,7 @@ service cloud.firestore {
                        );
       allow delete: if isSignedIn() &&
                        isValidId(postId) &&
-                       existing().authorUid == request.auth.uid;
+                       (existing().authorUid == request.auth.uid || isOfficialImaChat());
 
       match /likes/{likerUid} {
         allow get, list: if isSignedIn() &&
@@ -1389,9 +1420,10 @@ service cloud.firestore {
                          isValidId(likerUid) &&
                          isValidPostLike(incoming()) &&
                          incoming().likerUid == request.auth.uid &&
-                         canReadPostData(get(/databases/$(database)/documents/posts/$(postId)).data);
+                         canReadPostData(get(/databases/$(database)/documents/posts/$(postId)).data) &&
+                         isPostUnrestricted(get(/databases/$(database)/documents/posts/$(postId)).data);
         allow update: if false;
-        allow delete: if isOwner(likerUid) && isValidId(postId);
+        allow delete: if (isOwner(likerUid) || isOfficialImaChat()) && isValidId(postId);
       }
 
       match /comments/{commentId} {
@@ -1405,13 +1437,15 @@ service cloud.firestore {
                          incoming().postId == postId &&
                          incoming().commenterUid == request.auth.uid &&
                          canReadPostData(get(/databases/$(database)/documents/posts/$(postId)).data) &&
+                         isPostUnrestricted(get(/databases/$(database)/documents/posts/$(postId)).data) &&
                          get(/databases/$(database)/documents/posts/$(postId)).data.get('allowComments', true) == true;
         allow update: if false;
         allow delete: if isSignedIn() &&
                          isValidId(postId) &&
                          isValidId(commentId) &&
                          (existing().commenterUid == request.auth.uid ||
-                          existing().authorUid == request.auth.uid);
+                          existing().authorUid == request.auth.uid ||
+                          isOfficialImaChat());
       }
     }
 
